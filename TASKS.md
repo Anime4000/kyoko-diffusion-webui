@@ -25,7 +25,7 @@ Work top to bottom. A task is done when its check passes.
   Check: a real checkpoint loads with no missing or unexpected UNet, VAE or text encoder keys. Any ignored key is listed.
 - [x] **1.5 Denoiser and CFG.** `kyoko/engine/denoiser.py`: eps and v wrappers, AND, prompt schedules, unequal lengths, `s_min_uncond`, `skip_early_cond`.
   Check: against `sd_samplers_cfg_denoiser.py` with a fake UNet.
-- [ ] **1.6 Samplers.** `kyoko/engine/samplers.py`: Euler, Euler a, DPM++ 2M first, then the rest of `SAMPLERS`.
+- [x] **1.6 Samplers.** `kyoko/engine/samplers.py`: Euler, Euler a, DPM++ 2M first, then the rest of `SAMPLERS`.
   Check: against k-diffusion with a fake denoiser and the same noise, every sampler, 20 steps.
 - [ ] **1.7 LoRA.** `kyoko/engine/lora.py`: LoRA, LoHa, LoKr, DoRA, both kohya and diffusers key names.
   Check: against `extensions-builtin/Lora`. After removal, weights equal the original exactly.

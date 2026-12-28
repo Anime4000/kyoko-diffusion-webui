@@ -190,11 +190,11 @@ SCHEDULERS = [
 SCHEDULERS_MAP = {**{s.name: s for s in SCHEDULERS}, **{s.label: s for s in SCHEDULERS}}
 
 
-# --- samplers (data only) -------------------------------------------------------------------------
+# --- samplers -------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class SamplerInfo:
-    """function: name in k-diffusion sampling.py. The sampling code itself is not ported yet."""
+    """function: name in k-diffusion sampling.py and in engine/samplers.py."""
 
     label: str
     function: str
