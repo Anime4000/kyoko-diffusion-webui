@@ -11,6 +11,7 @@ REFS = {
     "a1111-sd-webui-tagcomplete": ("https://github.com/DominikDoom/a1111-sd-webui-tagcomplete.git", "4170882f90b47be130a0ff9314f663c230b9153d"),
     "sd-dynamic-thresholding": ("https://github.com/mcmonkeyprojects/sd-dynamic-thresholding.git", "73e4e04565aa86237d66764ac58ffae1f7e40e48"),
     "ultimate-upscale-for-automatic1111": ("https://github.com/Coyote-A/ultimate-upscale-for-automatic1111.git", "2322caa480535b1011a1f9c18126d85ea444f146"),
+    "stable-diffusion-webui-wildcards": ("https://github.com/AUTOMATIC1111/stable-diffusion-webui-wildcards.git", "d3964a790d13754d3f944c8407cd6ea4ebfb7982"),
 }
 
 for name, (url, commit) in REFS.items():

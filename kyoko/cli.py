@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-count", type=int, default=1, dest="n_iter")
     p.add_argument("--lora-dir", type=Path)
     p.add_argument("--embeddings-dir", type=Path)
+    p.add_argument("--wildcards-dir", type=Path, help="name.txt gives a random line for __name__ in a prompt")
     hires, h = p.add_argument_group("Hires fix"), HiresConfig()
     hires.add_argument("--hires", type=float, metavar="SCALE", help="a second pass at this scale, e.g. 1.5")
     hires.add_argument("--hires-upscaler", default="Latent", help='"Latent", "Lanczos" or a model of --upscaler-dir')
@@ -125,7 +126,7 @@ def main(argv=None) -> int:
         start = time.perf_counter()
         library = LoraLibrary(args.lora_dir) if args.lora_dir else None
         pipeline = Pipeline.load(args.ckpt, args.device, hash_cache=args.out / "hashes.json", loras=library,
-                                 embeddings=args.embeddings_dir, upscalers=UpscalerLibrary(args.upscaler_dir, args.device))
+                                 embeddings=args.embeddings_dir, upscalers=UpscalerLibrary(args.upscaler_dir, args.device), wildcards=args.wildcards_dir)
         print(f"Loaded in {time.perf_counter() - start:.1f} s")
         start = time.perf_counter()
         result = pipeline.generate(config, settings)

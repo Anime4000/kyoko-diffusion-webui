@@ -83,8 +83,9 @@ class TestScript:
         code, out = run("--port", "7870")
         assert code == 0 and "Creating .venv" in out, out
         args = out[out.index("ARGS"):]
-        for text in ("--ckpt-dir", "Stable-diffusion", "--lora-dir", "ESRGAN", '"--autolaunch", "--port", "7870"'):
+        for text in ("--ckpt-dir", "Stable-diffusion", "--lora-dir", "ESRGAN", '"--autolaunch", "--port", "7870"', "--wildcards-dir"):
             assert text in args
+        assert (run.folder / "wildcards").is_dir()
         assert "RealESRGAN" not in args and "embeddings" not in args
 
         (run.folder / "models/Stable-diffusion").mkdir(parents=True)  # the own folder is first

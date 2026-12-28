@@ -33,6 +33,7 @@ from kyoko.engine.upscale import LATENT_MODES, UpscaleError, UpscalerLibrary, re
 from kyoko.engine.vae import SCALE_FACTOR
 from kyoko.prompt import parser
 from kyoko.prompt.tokenizers import ClipGTokenizer, ClipLTokenizer
+from kyoko.prompt.wildcards import WildcardError, replace_wildcards
 
 
 class GenerationError(RuntimeError):
@@ -43,6 +44,8 @@ class GenerationError(RuntimeError):
 class Result:
     images: list[Image.Image] = field(default_factory=list)
     infotexts: list[str] = field(default_factory=list)
+    prompts: list[str] = field(default_factory=list)  # as used: with the wildcards replaced
+    negative_prompts: list[str] = field(default_factory=list)
     seeds: list[int] = field(default_factory=list)
     subseeds: list[int] = field(default_factory=list)
     extra: dict = field(default_factory=dict)  # entries of the PNG text that are not in the request
@@ -93,6 +96,27 @@ class _Run:
 
     def warn(self, messages: list[str]):
         self.warnings += [m for m in dict.fromkeys(messages) if m not in self.warnings]
+
+
+@dataclass
+class Prompts:
+    """One of each per image, with the wildcards replaced."""
+
+    prompt: list[str]
+    negative_prompt: list[str]
+    hires_prompt: list[str]
+    hires_negative_prompt: list[str]
+    infotext: dict = field(default_factory=dict)
+
+    def batch(self, part: slice) -> Prompts:
+        return Prompts(self.prompt[part], self.negative_prompt[part], self.hires_prompt[part], self.hires_negative_prompt[part], self.infotext)
+
+    def infotext_of(self, i: int, hires: bool) -> dict:
+        """The entries that differ between the images of a batch."""
+        if not hires:
+            return {}
+        return {"Hires prompt": self.hires_prompt[i] if self.hires_prompt[i] != self.prompt[i] else None,
+                "Hires negative prompt": self.hires_negative_prompt[i] if self.hires_negative_prompt[i] != self.negative_prompt[i] else None}
 
 
 def add_second_pass(first: dict, second: dict) -> dict:
@@ -200,11 +224,13 @@ def check_config(config: GenerationConfig):
 
 class Pipeline:
     def __init__(self, model: SDXLModel, device="cuda", loras: lora.LoraLibrary | None = None,
-                 embeddings: str | Path | None = None, model_hash: str | None = None, upscalers: UpscalerLibrary | None = None):
+                 embeddings: str | Path | None = None, model_hash: str | None = None, upscalers: UpscalerLibrary | None = None,
+                 wildcards: str | Path | None = None):
         self.device = torch.device(device)
         self.model = model.to(self.device)
         self.loras = loras
         self.model_hash = model_hash
+        self.wildcards = Path(wildcards) if wildcards else None
         self.upscalers = upscalers or UpscalerLibrary(device=device)
         self.tokenizers = ClipLTokenizer(), ClipGTokenizer()
         self.embeddings = EmbeddingDatabase(self.tokenizers[0])
@@ -336,17 +362,34 @@ class Pipeline:
 
     # --- one pass ---------------------------------------------------------------------------------
 
-    def _prompts(self, run: _Run, config: GenerationConfig, first_steps: int | None = None):
+    def _replace_wildcards(self, config: GenerationConfig, settings, seeds: list[int], warnings: list[str]) -> Prompts:
+        """For all images of the request."""
+        second = second_pass(config) if config.hires else config
+        before = {"prompt": config.prompt, "negative prompt": config.negative_prompt,
+                  "hr prompt": second.prompt, "hr negative prompt": second.negative_prompt}
+        found = []
+        after = [replace_wildcards([text] * len(seeds), seeds, self.wildcards, settings, found) for text in before.values()]
+        warnings += [x for x in dict.fromkeys(found) if x not in warnings]
+        info = {}
+        if settings.wildcards_write_infotext:
+            for (name, text), texts in zip(before.items(), after):
+                if text != texts[0] and info.get(f"Wildcard {name.removeprefix('hr ')}") != text:
+                    info[f"Wildcard {name}"] = text
+        return Prompts(*after, info)
+
+    def _prompts(self, run: _Run, config: GenerationConfig, prompts: list[str], negative_prompts: list[str], first_steps: int | None = None):
         """Merges the LoRAs and encodes the prompts of a batch. first_steps: of the first pass, for the second.
         Returns (cond, uncond, entries for the PNG text)."""
         c = config
-        prompts, tags = lora.parse_prompts([c.prompt] * c.batch_size)
+        if run.use_loras and any(lora.parse_prompts([x])[1] != lora.parse_prompts(prompts[:1])[1] for x in prompts[1:]):
+            run.warn(["The images of a batch got different LoRAs. As in A1111, those of the first image are used for the whole batch. Use batch size 1."])
+        prompts, tags = lora.parse_prompts(prompts)
         warnings = []
         info = self._apply_loras(tags if run.use_loras else [], warnings)
         run.warn(warnings)
         steps = SAMPLERS_MAP[c.sampler_name].total_steps(c.steps)
         steps = (steps,) if first_steps is None else (first_steps, steps)
-        cond, uncond, encode_info = self._encode(prompts, [c.negative_prompt] * c.batch_size, c, run.settings, *steps)
+        cond, uncond, encode_info = self._encode(prompts, negative_prompts, c, run.settings, *steps)
         return cond, uncond, {**info, **(threshold_params(c.dynamic_thresholding) if c.dynamic_thresholding else {}), **encode_info}
 
     def _sample(self, run: _Run, config: GenerationConfig, cond, uncond, rng: ImageRNG, start=None, strength=None, fixed_steps=False,
@@ -399,7 +442,7 @@ class Pipeline:
             raise GenerationError("The UNet produced NaN.")
         return latents, {**sampling_params(c, settings, schedule, start is not None), **denoiser.infotext}
 
-    def _hires(self, run: _Run, config: GenerationConfig, latents, seeds, new_rng):
+    def _hires(self, run: _Run, config: GenerationConfig, prompts: Prompts, latents, seeds, new_rng):
         """The second pass. Returns (latents, entries for the PNG text)."""
         h, c = config.hires, second_pass(config)
         settings, interrupted = run.settings, run.monitor.interrupted
@@ -422,7 +465,7 @@ class Pipeline:
             return start, {}
 
         first_steps = SAMPLERS_MAP[config.sampler_name].total_steps(config.steps)
-        cond, uncond, info = self._prompts(run, c, first_steps)
+        cond, uncond, info = self._prompts(run, c, prompts.hires_prompt, prompts.hires_negative_prompt, first_steps)
         latents, sampling_info = self._sample(run, c, cond, uncond, new_rng(start.shape[1:]), start, h.denoising_strength, True, "hires_")
         return latents, {**info, **sampling_info}
 
@@ -466,7 +509,7 @@ class Pipeline:
             if config.ultimate:
                 return self._ultimate(config, settings, monitor, use_loras)
             return self._generate(config, settings, monitor, record, use_loras)
-        except UpscaleError as error:
+        except (UpscaleError, WildcardError) as error:
             raise GenerationError(str(error)) from error
 
     txt2img = generate
@@ -488,6 +531,7 @@ class Pipeline:
             result.warnings += [x for x in found.warnings if x not in result.warnings]
             return found.images[0] if found.images else None
 
+        used = self._replace_wildcards(c, settings, [seed], result.warnings)
         image = flatten(c.img2img.images[0], settings.img2img_background_color)
         size = target_size(c, image)
         image = enlarge(image, size, u.upscaler, settings, self.upscalers, monitor.interrupted)
@@ -496,12 +540,13 @@ class Pipeline:
             passes.append((seam_tiles(u, size), 0 if u.seams_fix_type == 1 else u.seams_fix_mask_blur, u.seams_fix_denoise))
         for tiles, blur, strength in passes:
             image = run_tiles(image, c, tiles, blur, strength, generate, monitor.interrupted).copy()
-            text = create_infotext(replace(c, width=size[0], height=size[1]), settings, c.prompt, c.negative_prompt, seed, subseed,
+            text = create_infotext(replace(c, width=size[0], height=size[1]), settings, used.prompt[0], used.negative_prompt[0], seed, subseed,
                                    self.model.path.stem if self.model.path else None, self.model_hash, result.extra)
             image.info = {"parameters": text}
             result.images.append(image)
             result.infotexts.append(text)
-        result.seeds, result.subseeds = ([x] * len(result.images) for x in (seed, subseed))
+        result.seeds, result.subseeds, result.prompts, result.negative_prompts = (
+            [x] * len(result.images) for x in (seed, subseed, used.prompt[0], used.negative_prompt[0]))
         return result
 
     def _generate(self, c: GenerationConfig, settings, monitor, record, use_loras) -> Result:
@@ -513,6 +558,9 @@ class Pipeline:
         # with a variation, all images share the seed and differ in the variation seed
         total = range(c.batch_size * c.n_iter)
         result = Result(seeds=[seed + (i if c.subseed_strength == 0 else 0) for i in total], subseeds=[subseed + i for i in total])
+
+        every = self._replace_wildcards(c, settings, result.seeds, result.warnings)
+        result.prompts, result.negative_prompts = every.prompt, every.negative_prompt
 
         with tf32():
             run = _Run(settings, monitor, record, use_loras, self._get_empty_prompt(settings), result.warnings)
@@ -526,6 +574,7 @@ class Pipeline:
                     break
                 batch = slice(n * c.batch_size, (n + 1) * c.batch_size)
                 seeds, subseeds = result.seeds[batch], result.subseeds[batch]
+                prompts = every.batch(batch)
 
                 def new_rng(shape=(4, c.height // 8, c.width // 8)):
                     return ImageRNG(shape, seeds, settings, self.device, subseeds, c.subseed_strength,
@@ -535,7 +584,7 @@ class Pipeline:
                     record("noise", new_rng().next())
 
                 info = hires_params(c) if c.hires else {}
-                cond, uncond, prompt_info = self._prompts(run, c)
+                cond, uncond, prompt_info = self._prompts(run, c, prompts.prompt, prompts.negative_prompt)
                 record("cond", cond)
                 record("uncond", uncond)
                 if prepared:
@@ -543,10 +592,10 @@ class Pipeline:
                     latents, sampling_info = self._img2img(run, c, prepared, cond, uncond, new_rng(), result.seeds[:c.batch_size])
                 else:
                     latents, sampling_info = self._sample(run, c, cond, uncond, new_rng())
-                info = {**info, **prompt_info, **model_params(settings, self.model.ztsnr), **sampling_info}
+                info = {**every.infotext, **info, **prompt_info, **model_params(settings, self.model.ztsnr), **sampling_info}
 
                 if c.hires and not monitor.interrupted():
-                    latents, more = self._hires(run, c, latents, seeds, new_rng)
+                    latents, more = self._hires(run, c, prompts, latents, seeds, new_rng)
                     info = add_second_pass(info, more)
 
                 images = to_images(self.decode(latents))
@@ -558,10 +607,10 @@ class Pipeline:
 
                 name = self.model.path.stem if self.model.path else None
                 for i, image in enumerate(images):
-                    text = create_infotext(c, settings, c.prompt, c.negative_prompt, seeds[i], subseeds[i], name,
-                                           self.model_hash, info)
+                    text = create_infotext(c, settings, prompts.prompt[i], prompts.negative_prompt[i], seeds[i], subseeds[i],
+                                           name, self.model_hash, {**info, **prompts.infotext_of(i, bool(c.hires))})
                     image.info["parameters"] = text
                     result.images.append(image)
                     result.infotexts.append(text)
-                result.extra = {k: v for k, v in info.items() if v is not None}
+                result.extra = {k: v for k, v in {**info, **every.infotext_of(0, bool(c.hires))}.items() if v is not None}
         return result

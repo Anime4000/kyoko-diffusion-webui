@@ -69,7 +69,8 @@ if exist "%MODELS%\Lora\" set DIRS=%DIRS% --lora-dir "%MODELS%\Lora"
 if exist "%MODELS%\ESRGAN\" set DIRS=%DIRS% --upscaler-dir "%MODELS%\ESRGAN"
 if exist "%MODELS%\RealESRGAN\" set DIRS=%DIRS% --upscaler-dir "%MODELS%\RealESRGAN"
 if exist "%MODELS%\..\embeddings\" set DIRS=%DIRS% --embeddings-dir "%MODELS%\..\embeddings"
-if exist "%~dp0wildcards\" set DIRS=%DIRS% --wildcards-dir "%~dp0wildcards"
+if not exist "%~dp0wildcards\" mkdir "%~dp0wildcards"
+set DIRS=%DIRS% --wildcards-dir "%~dp0wildcards"
 echo Models: "%MODELS%"
 "%VENV%" -m kyoko.server --ckpt-dir "%MODELS%\Stable-diffusion" %DIRS% --autolaunch %SERVER_ARGS% %*
 if errorlevel 1 goto failed

@@ -133,7 +133,7 @@ def test_get_sigmas(ref, kdiff, options):
 
 
 def test_settings_defaults(ref):
-    defaults = ref.option_defaults()
+    defaults = {**ref.option_defaults(), **ref.wildcard_defaults()}
     assert (EngineSettings().randn_source, defaults["randn_source"]) == ("CPU", "GPU")  # the only difference, on purpose
     for name, value in EngineSettings(randn_source="GPU").__dict__.items():
         assert name in defaults, name

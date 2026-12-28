@@ -13,7 +13,7 @@ from conftest import ROOT
 from kyoko.engine import checkpoint
 from kyoko.engine.checkpoint import CheckpointError, check_sdxl, load_checkpoint
 
-SOURCE = Path(os.environ.get("KYOKO_CHECKPOINTS", ROOT.parent / "stable-diffusion-webui/models/Stable-diffusion"))
+SOURCE = Path(os.environ.get("KYOKO_CHECKPOINTS", ROOT / "models/Stable-diffusion"))
 FILES = sorted(SOURCE.glob("*.safetensors")) if SOURCE.is_dir() else [SOURCE] if SOURCE.is_file() else []
 
 # In some files. Not weights of a layer that is used.

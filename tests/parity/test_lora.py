@@ -25,7 +25,7 @@ from test_text import SMALL_G, SMALL_L, reference_clip_g, reference_clip_l
 from test_unet import SMALL, inputs, reference as reference_unet
 
 EXTENSION = A1111 / "extensions-builtin/Lora"
-SOURCE = Path(os.environ.get("KYOKO_LORAS", ROOT.parent / "stable-diffusion-webui/models/Lora"))
+SOURCE = Path(os.environ.get("KYOKO_LORAS", ROOT / "models/Lora"))
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA"))]
 
 

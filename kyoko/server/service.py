@@ -199,7 +199,7 @@ class Service:
         self.options = options
         self.out = Path(out)
         self.embeddings = embeddings
-        self.wildcards = Path(wildcards) if wildcards else None  # for the tag completion
+        self.wildcards = Path(wildcards) if wildcards else None
         self.device = device
         self.upscalers = upscalers or UpscalerLibrary(device=device)
         self.state = State()
@@ -225,7 +225,7 @@ class Service:
                 torch.cuda.empty_cache()
             log.info("Loading %s", info.name)
             self.pipeline = Pipeline.load(info.path, self.device, self.checkpoints.hash_cache, loras=self.loras, embeddings=self.embeddings,
-                                          upscalers=self.upscalers)
+                                          upscalers=self.upscalers, wildcards=self.wildcards)
             self.loaded = info.path
             self.checkpoints.update_hashes()
         return self.pipeline
@@ -325,12 +325,11 @@ class Service:
                     infotexts.insert(0, infotexts[0])
                     first = 1
 
-        count = len(result.seeds) if config.ultimate else config.batch_size * config.n_iter
         width, height = result.images[0].size if config.ultimate else (config.width, config.height)
         info = {
-            "prompt": config.prompt, "all_prompts": [config.prompt] * count,
-            "negative_prompt": config.negative_prompt,
-            "all_negative_prompts": [config.negative_prompt] * count,
+            "prompt": (result.prompts or [config.prompt])[0], "all_prompts": result.prompts,
+            "negative_prompt": (result.negative_prompts or [config.negative_prompt])[0],
+            "all_negative_prompts": result.negative_prompts,
             "seed": result.seeds[0], "all_seeds": result.seeds, "subseed": result.subseeds[0], "all_subseeds": result.subseeds,
             "subseed_strength": config.subseed_strength, "width": width, "height": height,
             "sampler_name": config.sampler_name, "cfg_scale": config.cfg_scale, "steps": config.steps,

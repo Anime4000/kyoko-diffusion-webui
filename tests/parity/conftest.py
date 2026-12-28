@@ -7,6 +7,7 @@ import __future__
 import ast
 import importlib.util
 import os
+import re
 import sys
 import types
 from pathlib import Path
@@ -17,6 +18,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 A1111 = Path(os.environ.get("KYOKO_A1111_REF", ROOT.parent / "a1111-ref"))
 REFS = ROOT / ".refs"
+WILDCARDS = REFS / "stable-diffusion-webui-wildcards/scripts/wildcards.py"
 
 
 def _load(name, path):
@@ -81,6 +83,11 @@ class A1111Ref:
                     except ValueError:
                         pass
         return found
+
+    def wildcard_defaults(self):
+        """Of the wildcards extension: shared.opts.add_option(name, shared.OptionInfo(default, ...))"""
+        source = WILDCARDS.read_text(encoding="utf-8")
+        return {name: value == "True" for name, value in re.findall(r'add_option\("(\w+)", shared\.OptionInfo\((True|False)', source)}
 
 
 @pytest.fixture(scope="session")

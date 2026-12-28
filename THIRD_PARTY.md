@@ -16,6 +16,9 @@
 
 The project is AGPL-3.0, see `LICENSE`. Add a row here for every new port.
 
+`kyoko/prompt/wildcards.py` behaves like [AUTOMATIC1111/stable-diffusion-webui-wildcards](https://github.com/AUTOMATIC1111/stable-diffusion-webui-wildcards),
+which has no license. It is written anew and holds no code of it.
+
 ## k-diffusion
 
 ```

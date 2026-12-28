@@ -28,6 +28,7 @@ OPTIONS = [
     "sd_noise_schedule", "use_downcasted_alpha_bar",
     "img2img_extra_noise", "upscaler_for_img2img", "ESRGAN_tile", "ESRGAN_tile_overlap",
     "img2img_fix_steps", "initial_noise_multiplier", "img2img_background_color", "overlay_inpaint",
+    "wildcards_same_seed", "wildcards_write_infotext",
 ]
 CONFIG = ["prompt", "negative_prompt", "width", "height", "steps", "cfg_scale", "sampler_name", "scheduler", "seed", "subseed",
           "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]

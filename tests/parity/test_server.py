@@ -71,7 +71,7 @@ def test_answer_fields(ref):
 def test_option_defaults(ref):
     if not (REFS / "a1111-sd-webui-tagcomplete").exists():
         pytest.skip("Run: python scripts/fetch_refs.py")
-    defaults = {**ref.option_defaults(), **ref.option_defaults(REFS / "a1111-sd-webui-tagcomplete/scripts/tag_autocomplete_helper.py")}
+    defaults = {**ref.wildcard_defaults(), **ref.option_defaults(), **ref.option_defaults(REFS / "a1111-sd-webui-tagcomplete/scripts/tag_autocomplete_helper.py")}
     for name, value in {**options.DEFAULTS, "randn_source": "GPU"}.items():  # CPU here, on purpose
         assert defaults[name] == value, name
     for name, allowed in options.UNSUPPORTED.items():
@@ -314,6 +314,20 @@ REQUEST = {  # the fields clients of A1111 usually send
     "override_settings_restore_afterwards": True, "alwayson_scripts": {}, "send_images": True, "save_images": False, "styles": [],
     "an_unknown_field": 1,
 }
+
+
+def test_wildcards(server, small, tmp_path):  # noqa: F811
+    (tmp_path / "color.txt").write_text("red\nblue\ngreen")
+    small.wildcards = tmp_path
+    try:
+        body = {**REQUEST, "prompt": "a __color__ cat", "n_iter": 4, "steps": 1, "override_settings": {"return_grid": False}}
+        info = json.loads(server.call("txt2img", body)[1]["info"])
+        assert len(set(info["all_prompts"])) > 1 and "__" not in "".join(info["all_prompts"]) and info["prompt"] == info["all_prompts"][0]
+        assert info["extra_generation_params"]["Wildcard prompt"] == "a __color__ cat"
+        body["override_settings"]["wildcards_same_seed"] = True
+        assert len(set(json.loads(server.call("txt2img", body)[1]["info"])["all_prompts"])) == 1
+    finally:
+        small.wildcards = None
 
 
 def test_txt2img(server, small):  # noqa: F811

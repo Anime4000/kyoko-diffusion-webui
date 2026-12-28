@@ -35,6 +35,10 @@ const SECTIONS = [
         ["s_min_uncond", "Negative Guidance minimum sigma", "number", {min: 0, max: 15}, "Skips the negative prompt for some steps when the image is almost ready. 0 = off."],
         ["pad_cond_uncond", "Pad prompt/negative prompt", "check", null, "Faster when prompt and negative prompt have different lengths. Changes seeds."],
     ]],
+    ["Wildcards", [
+        ["wildcards_same_seed", "Use same seed for all images", "check", null, "All images of a request get the same lines."],
+        ["wildcards_write_infotext", "Write original prompt to infotext", "check", null, "The original prompt before __wildcards__ are applied."],
+    ]],
     ["Tag Autocomplete", [
         ["tac_active", "Enable Tag Autocompletion", "check", null, "Type < for LoRAs and embeddings, __ for wildcards, * to search inside words."],
         ["tac_activeIn.negativePrompts", "Active in negative prompts", "check"],

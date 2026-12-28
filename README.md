@@ -15,7 +15,7 @@ Status: early development. txt2img and img2img work in the web UI, over an A1111
 | Hires fix with latent and ESRGAN upscalers | Done, matches A1111 |
 | img2img and inpaint | Done, matches A1111 |
 | Web UI: txt2img, img2img, LoRA cards, tag complete, PNG Info, settings | Done |
-| Ultimate SD upscale, dynamic thresholding | Done, matches the extensions |
+| Ultimate SD upscale, dynamic thresholding, wildcards | Done, matches the extensions |
 
 ## Use
 
@@ -90,7 +90,19 @@ The checkpoint is not changed; a message says if the image was made with another
 Type in a prompt field to get Danbooru tags and aliases. `<` lists LoRAs and embeddings, `__` lists the text files of `--wildcards-dir`,
 `*` searches inside words. Tab takes the first suggestion, the arrow keys and Enter another one, Escape closes the list.
 
-A wildcard is completed, not replaced: `__name__` left in the prompt is sent to the model as text. YAML wildcards are not read.
+### Wildcards
+
+`__name__` in a prompt becomes a random line of `name.txt` in `--wildcards-dir`. `webui-run.cmd` uses the folder `wildcards`. `__hair/colors__` reads
+`hair\colors.txt`. Files are UTF-8, one entry per line. Changes in them count at once.
+
+The lines depend on the seed and are the same as with A1111's extension stable-diffusion-webui-wildcards. The image text holds the prompt that was used
+and the original one as `Wildcard prompt`. Some behaviour of the extension can surprise:
+
+- Empty lines and lines that start with `#` are entries like all others.
+- A wildcard inside a wildcard file is not replaced. YAML files are not read.
+- A prompt part without spaces is looked up also without `__`: the prompt `cat` uses `cat.txt` if there is one.
+- Without a file, `__name__` becomes `name`. Kyoko shows a warning.
+- With a batch size above 1, the LoRAs of the first image are used for the whole batch. For LoRAs in wildcards use batch count.
 
 Differences from A1111:
 

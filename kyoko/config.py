@@ -18,6 +18,8 @@ class EngineSettings:
     emphasis: str = "Original"  # None | Ignore | Original | No norm
     comma_padding_backtrack: int = 20
     use_old_scheduling: bool = False
+    wildcards_same_seed: bool = False  # all images of a request get the same lines
+    wildcards_write_infotext: bool = True  # also keep the prompt before the replacement
 
     # text encoder
     CLIP_stop_at_last_layers: int = 1
