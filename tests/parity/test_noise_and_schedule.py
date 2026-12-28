@@ -40,10 +40,11 @@ def test_philox_expected():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_gpu_noise(ref, monkeypatch):
+    ref.reset(randn_source="GPU")
     device = torch.device("cuda")
     monkeypatch.setattr(ref.rng.devices, "device", device)
     monkeypatch.setattr(ref.rng.shared, "device", device)
-    mine = rng.ImageRNG(SHAPE, [1234], EngineSettings(), device=device)
+    mine = rng.ImageRNG(SHAPE, [1234], EngineSettings(randn_source="GPU"), device=device)
     theirs = ref.rng.ImageRNG(SHAPE, [1234])
     for _ in range(3):
         assert torch.equal(mine.next(), theirs.next())
@@ -133,6 +134,7 @@ def test_get_sigmas(ref, kdiff, options):
 
 def test_settings_defaults(ref):
     defaults = ref.option_defaults()
-    for name, value in EngineSettings().__dict__.items():
+    assert (EngineSettings().randn_source, defaults["randn_source"]) == ("CPU", "GPU")  # the only difference, on purpose
+    for name, value in EngineSettings(randn_source="GPU").__dict__.items():
         assert name in defaults, name
         assert defaults[name] == value, name

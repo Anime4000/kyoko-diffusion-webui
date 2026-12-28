@@ -1,6 +1,6 @@
 """Explicit settings. Replaces A1111's global `shared.opts`.
 
-Field names and defaults match A1111 `modules/shared_options.py`. Changing a default changes images.
+Field names and defaults match A1111 `modules/shared_options.py`, except `randn_source`. Changing a default changes images.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ class EngineSettings:
     sdxl_crop_left: int = 0
 
     # noise
-    randn_source: str = "GPU"  # GPU | CPU | NV
+    randn_source: str = "CPU"  # GPU | CPU | NV. A1111: GPU. CPU gives the same noise on every computer.
     eta_noise_seed_delta: int = 0
 
     # sampling

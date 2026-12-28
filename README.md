@@ -21,7 +21,7 @@ Status: early development. txt2img works in the web UI, over an A1111-style HTTP
 .venv\Scripts\python -m kyoko.cli --ckpt model.safetensors --prompt "a lighthouse at sunset" --lora-dir path\to\Lora
 ```
 
-Images are written to `outputs/`. `--help` lists all options. A1111 settings are set with `--set`, for example `--set randn_source=CPU`.
+Images are written to `outputs/`. `--help` lists all options. A1111 settings are set with `--set`, for example `--set eta_noise_seed_delta=31337`.
 
 ### Web UI and API
 
@@ -38,6 +38,7 @@ LoRAs that say they are for another model are hidden.
 
 Differences from A1111:
 
+- The random number source is `CPU`, so that a seed gives the same noise on every computer. A1111 starts with `GPU`. A PNG without an `RNG` entry was made with `GPU`, and is read that way.
 - Hires fix, refiner, tiling, face restoration, scripts and samplers that are not in `/sdapi/v1/samplers` give an error, not a different image.
 - Styles and options that are not supported are ignored. `info` then has a `warnings` entry.
 - `sd-models` lists SDXL safetensors files only.

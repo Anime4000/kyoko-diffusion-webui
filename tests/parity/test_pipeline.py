@@ -60,7 +60,7 @@ CONFIGS = [
     {"cfg_scale": 5.5, "sampler_name": "Euler a", "width": 832, "height": 1216},
     {"subseed_strength": 0.3, "seed_resize_from_w": 512, "seed_resize_from_h": 768},
 ]
-SETTINGS = [{}, {"CLIP_stop_at_last_layers": 2, "randn_source": "CPU"}, {"eta_noise_seed_delta": 31337},
+SETTINGS = [{}, {"randn_source": "GPU"}, {"CLIP_stop_at_last_layers": 2, "randn_source": "CPU"}, {"eta_noise_seed_delta": 31337},
             {"eta_noise_seed_delta": 31337, "eta_ancestral": 0.0}]
 
 

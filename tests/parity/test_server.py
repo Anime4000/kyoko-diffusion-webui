@@ -68,7 +68,7 @@ def test_answer_fields(ref):
 
 def test_option_defaults(ref):
     defaults = ref.option_defaults()
-    for name, value in options.DEFAULTS.items():
+    for name, value in {**options.DEFAULTS, "randn_source": "GPU"}.items():  # CPU here, on purpose
         assert defaults[name] == value, name
     for name, allowed in options.UNSUPPORTED.items():
         if name in defaults:
@@ -222,17 +222,22 @@ def test_infotext_in_request():
     assert request.override_settings["CLIP_stop_at_last_layers"] == 2
     assert request.override_settings["sd_model_checkpoint"] == "0123456789"
 
+    # A1111 leaves RNG out when it is GPU, its default. Ours is CPU.
+    request = models.Txt2ImgRequest(infotext=text.replace(" RNG: CPU,", ""))
+    apply_infotext(request, options.Options())
+    assert request.override_settings["randn_source"] == "GPU"
+
 
 def test_options_file(tmp_path):
     first = options.Options(tmp_path / "config.json")
     with pytest.raises(options.OptionError):
-        first.update({"randn_source": "CPU", "eta_ancestral": "x"})
-    assert first["randn_source"] == "GPU"
-    first.update({"randn_source": "CPU", "sd_vae": "some.vae"})
+        first.update({"randn_source": "NV", "eta_ancestral": "x"})
+    assert first["randn_source"] == "CPU"
+    first.update({"randn_source": "NV", "sd_vae": "some.vae"})
     first.save()
     second = options.Options(tmp_path / "config.json")
-    assert second["randn_source"] == "CPU" and second.unsupported() == ["option sd_vae is not supported"]
-    assert second.engine_settings() == EngineSettings(randn_source="CPU")
+    assert second["randn_source"] == "NV" and second.unsupported() == ["option sd_vae is not supported"]
+    assert second.engine_settings() == EngineSettings(randn_source="NV")
 
 
 # --- through HTTP ---------------------------------------------------------------------------------
@@ -284,7 +289,7 @@ def open_image(text):
 REQUEST = {  # the fields clients of A1111 usually send
     "prompt": "a cat <lora:style:0.5>", "negative_prompt": "bad", "seed": 5, "steps": 3, "cfg_scale": 6, "width": 64, "height": 96,
     "sampler_name": "Euler a", "scheduler": "Automatic", "batch_size": 1, "n_iter": 1, "restore_faces": False, "tiling": False,
-    "enable_hr": False, "denoising_strength": 0, "override_settings": {"CLIP_stop_at_last_layers": 2, "randn_source": "CPU"},
+    "enable_hr": False, "denoising_strength": 0, "override_settings": {"CLIP_stop_at_last_layers": 2, "randn_source": "NV"},
     "override_settings_restore_afterwards": True, "alwayson_scripts": {}, "send_images": True, "save_images": False, "styles": [],
     "an_unknown_field": 1,
 }
@@ -294,14 +299,14 @@ def test_txt2img(server, small):  # noqa: F811
     status, answer = server.call("txt2img", REQUEST)
     assert status == 200
     expected = small.txt2img(GenerationConfig(prompt=REQUEST["prompt"], negative_prompt="bad", seed=5, steps=3, cfg_scale=6, width=64, height=96,
-                                              sampler_name="Euler a"), EngineSettings(CLIP_stop_at_last_layers=2, randn_source="CPU"))
+                                              sampler_name="Euler a"), EngineSettings(CLIP_stop_at_last_layers=2, randn_source="NV"))
     image = open_image(answer["images"][0])
     assert np.array_equal(image, expected.images[0])
     info = json.loads(answer["info"])
     assert image.info["parameters"] == expected.infotexts[0] == info["infotexts"][0]
     assert (info["seed"], info["all_seeds"], info["sampler_name"], info["clip_skip"]) == (5, [5], "Euler a", 2)
     assert answer["parameters"]["prompt"] == REQUEST["prompt"]
-    assert server.service.options["randn_source"] == "GPU"  # restored
+    assert server.service.options["randn_source"] == "CPU"  # restored
     assert not (server.folder / "out").exists()
 
     plain = server.call("txt2img", {**REQUEST, "disable_extra_networks": True})[1]

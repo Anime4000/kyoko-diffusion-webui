@@ -36,7 +36,7 @@ On the CUDA machine every test must run. A skipped test there is a setup problem
 2. Port first with the math unchanged, prove parity, then clean up.
 3. Every ported part gets a test in `tests/parity/` that runs the original. Exact match on CPU: `torch.equal`.
    Do not loosen a test to make it pass.
-4. No global settings. Pass `EngineSettings`. Defaults equal A1111; `test_settings_defaults` checks this.
+4. No global settings. Pass `EngineSettings`. Defaults equal A1111, except `randn_source`: CPU here, GPU in A1111. `test_settings_defaults` checks this.
 5. No monkey-patching of torch or libraries inside `kyoko/`.
 6. No Gradio. No imports from A1111 inside `kyoko/`. No downloads at runtime.
 7. SDXL only. No SD1.5, SD2, SD3 or Flux code.

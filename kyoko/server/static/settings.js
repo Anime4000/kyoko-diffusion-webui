@@ -4,7 +4,7 @@ const SECTIONS = [
     ["Stable Diffusion", [
         ["CLIP_stop_at_last_layers", "Clip skip", "whole", {min: 1, max: 12}, "SDXL ignores this unless \"Clip skip SDXL\" is on."],
         ["sdxl_clip_l_skip", "Clip skip SDXL", "check", null, "Enable Clip skip for the secondary clip model in sdxl."],
-        ["randn_source", "Random number generator source", ["GPU", "CPU", "NV"], null, "Changes seeds drastically. Use CPU to produce the same picture across different videocard vendors. NV gives the pictures of NVidia videocards."],
+        ["randn_source", "Random number generator source", ["GPU", "CPU", "NV"], null, "Changes seeds drastically. Use CPU to produce the same picture across different videocard vendors. NV gives the pictures of NVidia videocards. A1111 starts with GPU."],
         ["emphasis", "Emphasis mode", ["None", "Ignore", "Original", "No norm"], null, "How (more:1.1) and (less:0.9) in the prompt work."],
         ["comma_padding_backtrack", "Prompt word wrap length limit", "whole", {min: 0, max: 74}, "In tokens."],
     ]],
