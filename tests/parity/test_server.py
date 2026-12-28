@@ -21,7 +21,7 @@ import uvicorn
 from PIL import Image, ImageColor
 
 from conftest import A1111, REFS
-from kyoko.config import EngineSettings, GenerationConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
 from kyoko.engine import infotext, schedule
 from kyoko.engine.lora import LoraLibrary
 from kyoko.engine.pipeline import Monitor
@@ -62,7 +62,7 @@ def test_answer_fields(ref):
     tree = ast.parse((A1111 / "modules/api/models.py").read_text(encoding="utf-8"))
     theirs = {n.name: [x.target.id for x in n.body if isinstance(x, ast.AnnAssign)] for n in tree.body if isinstance(n, ast.ClassDef)}
     for mine, name in [("Txt2ImgResponse", "TextToImageResponse")] + [(x, x) for x in (
-            "PNGInfoRequest", "PNGInfoResponse", "ProgressResponse", "SamplerItem", "SchedulerItem", "SDModelItem")]:
+            "PNGInfoRequest", "PNGInfoResponse", "ProgressResponse", "SamplerItem", "SchedulerItem", "SDModelItem", "UpscalerItem", "LatentUpscalerModeItem")]:
         assert list(getattr(models, mine).model_fields) == theirs[name], name
 
 
@@ -212,6 +212,23 @@ def test_make_config_and_settings():
     assert (settings.s_churn, settings.CLIP_stop_at_last_layers, settings.pad_cond_uncond) == (7, 2, False)
 
 
+def test_hires_request():
+    make = lambda **kw: make_config(models.Txt2ImgRequest(enable_hr=True, **kw))  # noqa: E731
+    assert make().hires == HiresConfig()
+    found = make(hr_scale=1.5, hr_upscaler="Latent", denoising_strength=0, hr_sampler_name="DPM++ 2M Karras", hr_scheduler="Use same scheduler", hr_prompt=None)
+    assert found.hires == HiresConfig(0, 1.5, upscaler="Latent", sampler_name="DPM++ 2M")  # its own schedule is Karras
+    assert make(hr_sampler_name="Use same sampler", hr_scheduler="karras").hires == HiresConfig(scheduler="Karras")
+    assert make(firstphase_width=320, firstphase_height=256).width == 320
+    with pytest.raises(RequestError, match="LMS"):
+        make(hr_sampler_name="LMS")
+
+    text = ("a\nSteps: 9, Sampler: Euler a, Seed: 1, Size: 64x64, Denoising strength: 0.4, Hires sampler: DPM++ 2M, Hires prompt: b, "
+            "Hires upscale: 1.5, Hires steps: 3, Hires upscaler: Lanczos, Version: v1.10.1")
+    request = models.Txt2ImgRequest(infotext=text)
+    apply_infotext(request, options.Options())
+    assert make_config(request).hires == HiresConfig(0.4, 1.5, 0, 0, "Lanczos", 3, "DPM++ 2M", None, "b", "")
+
+
 def test_infotext_in_request():
     text = ("a cat\nNegative prompt: bad\nSteps: 12, Sampler: Euler a, Schedule type: Karras, CFG scale: 5.5, Seed: 42, Size: 832x1216, "
             "Model hash: 0123456789, Clip skip: 2, RNG: CPU, Version: v1.10.1")
@@ -315,6 +332,18 @@ def test_txt2img(server, small):  # noqa: F811
     assert not np.array_equal(open_image(plain["images"][0]), image)
 
 
+def test_hires(server, small):  # noqa: F811
+    request = {**REQUEST, "enable_hr": True, "hr_upscaler": "Lanczos", "hr_scale": 1.5, "hr_second_pass_steps": 2, "denoising_strength": 0.5}
+    status, answer = server.call("txt2img", request)
+    assert status == 200
+    expected = small.txt2img(make_config(models.Txt2ImgRequest(**request)), EngineSettings(CLIP_stop_at_last_layers=2, randn_source="NV"))
+    image = open_image(answer["images"][0])
+    assert image.size == (96, 144) and np.array_equal(image, expected.images[0])
+    assert "Denoising strength: 0.5, Clip skip: 2, RNG: NV" in image.info["parameters"]
+    assert "Hires upscale: 1.5, Hires steps: 2, Hires upscaler: Lanczos" in image.info["parameters"]
+    assert json.loads(answer["info"])["denoising_strength"] == 0.5
+
+
 def test_info_has_the_entries_of_a1111(server):
     source = (A1111 / "modules/processing.py").read_text(encoding="utf-8")
     body = source[source.index("    def js(self):"):source.index("return json.dumps(obj, default=lambda o: None)")]
@@ -337,7 +366,7 @@ def test_save_images_and_grid(server):
 
 
 @pytest.mark.parametrize("change,status,text", [
-    ({"enable_hr": True}, 501, "Hires"), ({"script_name": "x/y"}, 422, "not found"), ({"alwayson_scripts": {"ControlNet": {}}}, 422, "ControlNet"),
+    ({"enable_hr": True, "hr_checkpoint_name": "x"}, 501, "another checkpoint"), ({"enable_hr": True, "hr_upscaler": "nope"}, 500, "nope"), ({"script_name": "x/y"}, 422, "not found"), ({"alwayson_scripts": {"ControlNet": {}}}, 422, "ControlNet"),
     ({"sampler_name": "LMS"}, 400, "Sampler not found"), ({"width": 8}, 500, "at least 64"), ({"steps": "many"}, 422, "steps"),
     ({"refiner_checkpoint": "x"}, 501, "refiner"), ({"tiling": True}, 501, "tiling"),
 ])
@@ -399,6 +428,8 @@ def test_lists(server):
     schedulers = {x["name"]: x for x in server.call("schedulers")[1]}
     assert schedulers["sgm_uniform"] == {"name": "sgm_uniform", "label": "SGM Uniform", "aliases": ["SGMUniform"], "default_rho": -1,
                                          "need_inner_model": True}
+    assert [x["name"] for x in server.call("upscalers")[1]] == ["None", "Lanczos", "Nearest"]
+    assert server.call("latent-upscale-modes")[1][0] == {"name": "Latent"}
     model, = server.call("sd-models")[1]
     assert (model["title"], model["model_name"], model["config"]) == ("tiny.safetensors", "tiny", None)
     lora, = server.call("loras")[1]

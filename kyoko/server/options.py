@@ -56,6 +56,7 @@ DEFAULTS = {**OTHER, **TAGS, **ENGINE}
 UNSUPPORTED = {
     "sd_vae": ("Automatic", "None", None), "tiling": (False,), "face_restoration": (False,), "token_merging_ratio": (0,),
     "sd_vae_decode_method": ("Full",), "sd_hypernetwork": ("None",), "fp8_storage": ("Disable",), "sd_unet": ("Automatic", "None"),
+    "use_old_hires_fix_width_height": (False,), "hires_fix_use_firstpass_conds": (False,),
     "no_dpmpp_sde_batch_determinism": (False,), "sd_lora": ("None",), "upcast_attn": (False,),
 }
 
@@ -68,6 +69,7 @@ FROM_INFOTEXT = {
     "Schedule min sigma": "sigma_min", "Schedule max sigma": "sigma_max", "Schedule rho": "rho", "ENSD": "eta_noise_seed_delta",
     "Discard penultimate sigma": "always_discard_next_to_last_sigma", "SGM noise multiplier": "sgm_noise_multiplier",
     "Noise Schedule": "sd_noise_schedule", "Skip Early CFG": "skip_early_cond",
+    "Extra noise": "img2img_extra_noise",
     "Beta scheduler alpha": "beta_dist_alpha", "Beta scheduler beta": "beta_dist_beta",
 }
 

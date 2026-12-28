@@ -33,6 +33,8 @@ def a1111_sampler(ref, kdiff, monkeypatch):
     scope = dict(torch=torch, inspect=inspect, k_diffusion=kdiff, shared=shared, opts=ref.opts, devices=devices,
                  state=types.SimpleNamespace(), sd_schedulers=kdiff.schedulers, sd_samplers_common=common)
     file = "modules/sd_samplers_common.py"
+    common.setup_img2img_steps = ref.function(file, "setup_img2img_steps", **scope)
+    scope.update(ExtraNoiseParams=lambda noise, x, xi: types.SimpleNamespace(noise=noise), extra_noise_callback=lambda params: None)
     common.TorchHijack = ref.function(file, "TorchHijack", **scope)
     scope["InterruptedException"] = type("InterruptedException", (BaseException,), {})
     common.Sampler = ref.function(file, "Sampler", TorchHijack=common.TorchHijack, SamplerData=None, **scope)
@@ -42,7 +44,8 @@ def a1111_sampler(ref, kdiff, monkeypatch):
     start = source.index("sampler_extra_params = {")
     exec(source[start:source.index("}", start) + 1], scope)
 
-    def run(info, settings, device, steps, scheduler="Automatic"):
+    def make(info):
+        """What create_sampler() returns."""
         wrap = kdiff.external.DiscreteEpsDDPMDenoiser(None, schedule.sdxl_alphas_cumprod(), quantize=False)
 
         class Denoiser:
@@ -56,10 +59,14 @@ def a1111_sampler(ref, kdiff, monkeypatch):
                 self.calls += 1
                 return fake_denoised(x, sigma)
 
-        ref.reset(no_dpmpp_sde_batch_determinism=False, **settings)
         cls = ref.function("modules/sd_samplers_kdiffusion.py", "KDiffusionSampler", CFGDenoiserKDiffusion=Denoiser, **scope)
         sampler = cls(info.function, None)
         sampler.config = types.SimpleNamespace(options=info.options, total_steps=info.total_steps)
+        return sampler
+
+    def run(info, settings, device, steps, scheduler="Automatic"):
+        ref.reset(no_dpmpp_sde_batch_determinism=False, img2img_fix_steps=False, **settings)
+        sampler = make(info)
         noise = ref.rng.ImageRNG(SHAPE, SEEDS)
         # processing.py: values from the options unless the request sets them
         p = types.SimpleNamespace(rng=noise, steps=steps, eta=None, cfg_scale=7, is_hr_pass=False, scheduler=scheduler,
@@ -71,6 +78,7 @@ def a1111_sampler(ref, kdiff, monkeypatch):
         run.infotext = p.extra_generation_params
         return result, sampler.model_wrap_cfg.calls
 
+    run.make = make
     return run
 
 

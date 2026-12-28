@@ -117,6 +117,20 @@ class SchedulerItem(BaseModel):
     need_inner_model: Optional[bool]
 
 
+class UpscalerItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    name: str
+    model_name: Optional[str]
+    model_path: Optional[str]
+    model_url: Optional[str]
+    scale: Optional[float]
+
+
+class LatentUpscalerModeItem(BaseModel):
+    name: str
+
+
 class SDModelItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 

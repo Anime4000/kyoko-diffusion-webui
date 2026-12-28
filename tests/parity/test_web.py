@@ -1,6 +1,7 @@
 """The web page: LoRA cards, token counter, and the JavaScript ports beside A1111's scripts in a browser without a window."""
 
 import enum
+import functools
 import html
 import json
 import math
@@ -234,9 +235,12 @@ def paste_service(**changes):
 
 
 @pytest.mark.parametrize("text", [t for t in TEXTS if "Seed" in t] + [
+    "a\nSteps: 20, Sampler: Euler, Schedule type: Karras, Seed: 1, Size: 64x64, Denoising strength: 0.4, Hires sampler: DPM++ 2M, "
+    "Hires schedule type: Exponential, Hires prompt: b, Hires upscale: 1.5, Hires steps: 3, Hires upscaler: Lanczos",
+    "a\nSteps: 20, Sampler: Euler, Seed: 1, Denoising strength: 0.4, Hires resize: 100x0, Hires sampler: DPM++ 2M Karras",
     "a\nSteps: 20, Sampler: Euler a, Seed: 1, Variation seed: 5, Variation seed strength: 0.3, Seed resize from: 512x768",
 ], ids=str)
-def test_paste(reader, text):  # noqa: F811
+def test_paste(ref, reader, text):  # noqa: F811
     """The same field gets the same value as in A1111's txt2img page."""
     values, labels = reader.parse(text), {}
     for file in ("modules/ui.py", "modules/processing_scripts/seed.py", "modules/processing_scripts/sampler.py"):
@@ -244,14 +248,21 @@ def test_paste(reader, text):  # noqa: F811
         for name, label in re.findall(r'PasteField\((?:toprow\.|self\.)?(\w+), "([^"]+)"', source[:source.find("img2img_paste_fields")]):
             labels.setdefault(name, label)
     found = web.paste(text, paste_service())
-    shown = {name for name in web.PAGE_FIELDS if name not in ("sampler_name", "scheduler")}
+    shown = {name for name in web.PAGE_FIELDS if name not in ("sampler_name", "scheduler", "enable_hr", "hr_sampler_name", "hr_scheduler")}
     assert shown <= set(labels)
     for name in shown:
         value = values.get(labels[name])
         assert (found["fields"].get(name) is None) == (value is None), name
         if value is not None:
-            assert found["fields"][name] == (value if name.endswith("prompt") else float(value)), name
+            assert found["fields"][name] == (value if isinstance(found["fields"][name], str) else float(value)), name
     assert (found["fields"]["sampler_name"], found["fields"]["scheduler"]) == schedule.resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
+    mine = [types.SimpleNamespace(name=s.label, options=s.options) for s in schedule.SAMPLERS]
+    find = ref.function("modules/sd_samplers.py", "get_sampler_and_scheduler", functools=functools, samplers=mine, sd_schedulers=types.SimpleNamespace(
+        schedulers=schedule.SCHEDULERS, schedulers_map=schedule.SCHEDULERS_MAP), all_samplers_map={s.name: s for s in mine})
+    second = ref.function("modules/sd_samplers.py", "get_hr_sampler_and_scheduler", get_sampler_and_scheduler=find)
+    if values["Sampler"] in schedule.SAMPLERS_MAP:
+        assert (found["fields"]["hr_sampler_name"], found["fields"]["hr_scheduler"]) == second(values)
+    assert found["fields"]["enable_hr"] == ("Denoising strength" in values and any(x in values for x in ("Hires upscale", "Hires upscaler", "Hires resize-1")))
     assert found["extra"] == ("Variation seed" in values or "Seed resize from-1" in values)
 
 

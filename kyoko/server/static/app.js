@@ -6,8 +6,11 @@ import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "
 const $ = id => document.getElementById(id);
 const STORED = "kyoko.txt2img";
 const NUMBERS = ["steps", "width", "height", "n_iter", "batch_size", "cfg_scale", "seed", "subseed", "subseed_strength",
-    "seed_resize_from_w", "seed_resize_from_h"];
-const FIELDS = ["prompt", "negative_prompt", "sampler_name", "scheduler", ...NUMBERS];
+    "seed_resize_from_w", "seed_resize_from_h", "denoising_strength", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y"];
+const HIRES = ["denoising_strength", "hr_upscaler", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y", "hr_sampler_name",
+    "hr_scheduler", "hr_prompt", "hr_negative_prompt"];
+const FIELDS = ["prompt", "negative_prompt", "sampler_name", "scheduler", "enable_hr", ...HIRES, ...NUMBERS.filter(x => !HIRES.includes(x))];
+const SAME = {hr_sampler_name: "Use same sampler", hr_scheduler: "Use same scheduler"};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 async function api(address, body, method = body === undefined ? "GET" : "POST") {
@@ -83,11 +86,13 @@ function setupSlider(box) {
 }
 
 function setValue(id, value) {
-    $(id).value = value;
+    if ($(id).type == "checkbox") $(id).checked = value;
+    else $(id).value = value;
     $(id).dispatchEvent(new Event("input", {bubbles: true}));
 }
 
-const readForm = () => Object.fromEntries(FIELDS.map(id => [id, NUMBERS.includes(id) ? Number($(id).value) : $(id).value]));
+const readForm = () => Object.fromEntries(FIELDS.map(id => [id,
+    $(id).type == "checkbox" ? $(id).checked : NUMBERS.includes(id) ? Number($(id).value) : $(id).value]));
 
 function store() {
     try {
@@ -116,17 +121,27 @@ function setExtra(value) {
 }
 
 function makeRequest() {
-    const wrong = NUMBERS.map($).find(input => !input.checkValidity() && !input.closest("[hidden]"));
+    const unused = $("enable_hr").checked ? [] : HIRES;
+    const wrong = NUMBERS.filter(id => !unused.includes(id)).map($).find(input => !input.checkValidity() && !input.closest("[hidden]"));
     if (wrong) {
         $("tab_generation").click();
+        if (HIRES.includes(wrong.id)) $("hires").open = true;
         wrong.reportValidity();
         return null;
     }
     const request = {...readForm(), save_images: true, override_settings: Object.fromEntries(overrides.map(x => [x.name, x.value]))};
+    for (const id of unused) delete request[id];
     if (!$("seed_extra").checked) {
         for (const id of ["subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]) delete request[id];
     }
     return request;
+}
+
+/** As calculate_target_resolution() of A1111. */
+function showHiresSize() {
+    const {enable_hr, width, height, hr_scale, hr_resize_x: x, hr_resize_y: y} = readForm();
+    const scaled = x || y ? [x || Math.floor(y * width / height), y || Math.floor(x * height / width)] : [Math.trunc(width * hr_scale), Math.trunc(height * hr_scale)];
+    $("hires_size").textContent = enable_hr ? `from ${width}x${height} to ${scaled.join("x")}` : "";
 }
 
 // --- settings from an image ------------------------------------------------------------------------
@@ -154,9 +169,10 @@ async function pasteText(text) {
     const {fields, extra, overrides: found, warnings} = await api("kyoko/paste", {text});
     for (const [id, value] of Object.entries(fields)) {
         const isChoice = $(id).tagName == "SELECT";
-        if (isChoice && ![...$(id).options].some(x => x.value == value)) warnings.push(`${id == "scheduler" ? "Schedule type" : "Sampler"} ${value} is not available`);
+        if (isChoice && ![...$(id).options].some(x => x.value == value)) warnings.push(`${document.querySelector(`label[for=${id}]`).textContent} ${value} is not available`);
         else setValue(id, value);
     }
+    $("hires").open = $("enable_hr").checked;
     setExtra(extra);
     overrides = found;
     showOverrides();
@@ -472,6 +488,7 @@ function connect() {
         await pasteText(pngText);
     }));
     $("paste").addEventListener("click", attempt(() => pasteText($("prompt").value)));
+    for (const id of ["hr_prompt", "hr_negative_prompt"]) attachSuggestions($(id), id != "hr_prompt");
     for (const id of ["prompt", "negative_prompt"]) {
         setupPromptDrop($(id));
         attachSuggestions($(id), id != "prompt");
@@ -486,7 +503,11 @@ function connect() {
     }
     $("prompt").addEventListener("input", markCards);
     $("steps").addEventListener("input", countTokens);
-    $("page_txt2img").addEventListener("input", store);
+    $("page_txt2img").addEventListener("input", () => {
+        showHiresSize();
+        store();
+    });
+    $("enable_hr").addEventListener("change", () => { $("hires").open = $("enable_hr").checked; });
     $("clear_prompt").addEventListener("click", () => {
         if (!confirm("Delete prompt?")) return;
         setValue("prompt", "");
@@ -557,10 +578,18 @@ function connect() {
 
 async function start() {
     connect();
-    const [samplers, schedulers] = await Promise.all([api("sdapi/v1/samplers"), api("sdapi/v1/schedulers")]);
-    $("sampler_name").replaceChildren(...samplers.map(x => new Option(x.name)));
-    $("scheduler").replaceChildren(...schedulers.map(x => new Option(x.label)));
+    const [samplers, schedulers, latentModes, upscalers] = await Promise.all(
+        ["samplers", "schedulers", "latent-upscale-modes", "upscalers"].map(name => api(`sdapi/v1/${name}`)));
+    const fill = (id, names) => $(id).replaceChildren(...names.map(x => new Option(x)));
+    const samplerNames = samplers.map(x => x.name), schedulerNames = schedulers.map(x => x.label);
+    fill("sampler_name", samplerNames);
+    fill("scheduler", schedulerNames);
+    fill("hr_sampler_name", [SAME.hr_sampler_name, ...samplerNames]);
+    fill("hr_scheduler", [SAME.hr_scheduler, ...schedulerNames]);
+    fill("hr_upscaler", [...latentModes, ...upscalers].map(x => x.name));
     restore();
+    showHiresSize();
+    $("hires").open = $("enable_hr").checked;
     countTokens();
     await Promise.all([loadCheckpoints(), loadCards(), loadSuggestLists(), loadTags(), api("sdapi/v1/options").then(setSuggestOptions)]);
 

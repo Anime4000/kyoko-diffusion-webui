@@ -56,6 +56,29 @@
         <div><label class="field" for="scheduler">Schedule type</label><select id="scheduler"></select></div>
         <div class="slider" data-id="steps" data-label="Sampling steps" data-min="1" data-max="150" data-step="1" data-value="20"></div>
       </div>
+      <details class="panel" id="hires">
+        <summary><label class="check"><input type="checkbox" id="enable_hr"> Hires. fix</label> <span id="hires_size"></span></summary>
+        <div class="stack">
+          <div class="columns three">
+            <div><label class="field" for="hr_upscaler">Upscaler</label><select id="hr_upscaler"></select></div>
+            <div class="slider" data-id="hr_second_pass_steps" data-label="Hires steps" data-min="0" data-max="150" data-step="1" data-value="0"></div>
+            <div class="slider" data-id="denoising_strength" data-label="Denoising strength" data-min="0" data-max="1" data-step="0.01" data-value="0.7"></div>
+          </div>
+          <div class="columns three">
+            <div class="slider" data-id="hr_scale" data-label="Upscale by" data-min="1" data-max="4" data-step="0.05" data-value="2"></div>
+            <div class="slider" data-id="hr_resize_x" data-label="Resize width to" data-min="0" data-max="2048" data-step="8" data-value="0"></div>
+            <div class="slider" data-id="hr_resize_y" data-label="Resize height to" data-min="0" data-max="2048" data-step="8" data-value="0"></div>
+          </div>
+          <div class="columns">
+            <div><label class="field" for="hr_sampler_name">Hires sampling method</label><select id="hr_sampler_name"></select></div>
+            <div><label class="field" for="hr_scheduler">Hires schedule type</label><select id="hr_scheduler"></select></div>
+          </div>
+          <div class="columns">
+            <textarea id="hr_prompt" rows="2" aria-label="Hires prompt" spellcheck="false" placeholder="Prompt for hires fix pass.&#10;Leave empty to use the same prompt as in first pass."></textarea>
+            <textarea id="hr_negative_prompt" rows="2" aria-label="Hires negative prompt" spellcheck="false" placeholder="Negative prompt for hires fix pass.&#10;Leave empty to use the same negative prompt as in first pass."></textarea>
+          </div>
+        </div>
+      </details>
       <div class="panel size">
         <div>
           <div class="slider" data-id="width" data-label="Width" data-min="64" data-max="2048" data-step="8" data-value="1024"></div>

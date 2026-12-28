@@ -236,13 +236,12 @@ def start_latent(noise: torch.Tensor, sigmas: torch.Tensor, settings: EngineSett
     return noise * sigmas[0]
 
 
-@torch.no_grad()
-def sample(model, rng: ImageRNG, sigmas: torch.Tensor, sampler: SamplerInfo, settings: EngineSettings,
-           on_step: Callable = _ignore) -> torch.Tensor:
-    """One txt2img run. Takes the start noise from rng, which must be unused."""
-    x = start_latent(rng.next(), sigmas, settings)
+def _launch(model, x, rng: ImageRNG, sigmas, all_sigmas, sampler: SamplerInfo, settings: EngineSettings, on_step: Callable):
+    """sigmas: those of the steps to do. all_sigmas: with the steps img2img leaves out."""
+    if len(sigmas) < 2:  # img2img without denoising
+        return x
     if sampler.options.get("brownian_noise"):
-        noise = BrownianNoise(x, sigmas, rng.seeds, settings)
+        noise = BrownianNoise(x, all_sigmas, rng.seeds, settings)
     else:
         def noise(sigma, sigma_next):
             return rng.next()
@@ -253,3 +252,30 @@ def sample(model, rng: ImageRNG, sigmas: torch.Tensor, sampler: SamplerInfo, set
     if "solver_type" in sampler.options:
         kwargs["solver_type"] = sampler.options["solver_type"]
     return FUNCTIONS[sampler.function](model, x, sigmas, noise, on_step, **kwargs)
+
+
+@torch.no_grad()
+def sample(model, rng: ImageRNG, sigmas: torch.Tensor, sampler: SamplerInfo, settings: EngineSettings,
+           on_step: Callable = _ignore) -> torch.Tensor:
+    """One txt2img run. Takes the start noise from rng, which must be unused."""
+    x = start_latent(rng.next(), sigmas, settings)
+    return _launch(model, x, rng, sigmas, sigmas, sampler, settings, on_step)
+
+
+def img2img_steps(steps: int, denoising_strength: float, fixed: bool) -> tuple[int, int]:
+    """(steps of the schedule, steps to do). fixed: do exactly `steps`, as Hires fix does."""
+    strength = min(denoising_strength, 0.999)
+    if fixed:
+        return int(steps / strength) if denoising_strength > 0 else 0, steps
+    return steps, int(strength * steps) + 1
+
+
+@torch.no_grad()
+def sample_img2img(model, latent: torch.Tensor, noise: torch.Tensor, rng: ImageRNG, sigmas: torch.Tensor, steps: tuple[int, int],
+                   sampler: SamplerInfo, settings: EngineSettings, on_step: Callable = _ignore) -> torch.Tensor:
+    """steps: from img2img_steps(). sigmas: of the whole schedule. rng: for the noise after the start noise."""
+    part = sigmas[steps[0] - steps[1]:]
+    x = latent + noise * part[0]
+    if settings.img2img_extra_noise > 0:
+        x += noise * settings.img2img_extra_noise
+    return _launch(model, x, rng, part, sigmas, sampler, settings, on_step)

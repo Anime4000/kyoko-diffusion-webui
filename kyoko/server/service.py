@@ -16,11 +16,12 @@ from pathlib import Path
 import torch
 
 from kyoko.cli import next_number
-from kyoko.config import GenerationConfig
+from kyoko.config import GenerationConfig, HiresConfig
 from kyoko.engine.infotext import VERSION, parse_infotext
 from kyoko.engine.lora import LoraLibrary
 from kyoko.engine.pipeline import Pipeline, check_config
 from kyoko.engine.schedule import SAMPLERS_MAP, resolve_sampler
+from kyoko.engine.upscale import UpscalerLibrary
 from kyoko.server.checkpoints import CheckpointInfo, CheckpointList
 from kyoko.server.images import FORMATS, image_grid, write_image
 from kyoko.server.models import Txt2ImgRequest
@@ -44,7 +45,11 @@ FIELDS_FROM_INFOTEXT = {
     # A1111 has these two the wrong way round
     "seed_resize_from_h": "Seed resize from-1", "seed_resize_from_w": "Seed resize from-2",
     "refiner_checkpoint": "Refiner", "refiner_switch_at": "Refiner switch at",
+    "hr_scale": "Hires upscale", "hr_upscaler": "Hires upscaler", "hr_second_pass_steps": "Hires steps", "hr_resize_x": "Hires resize-1",
+    "hr_resize_y": "Hires resize-2", "hr_checkpoint_name": "Hires checkpoint", "hr_prompt": "Hires prompt",
+    "hr_negative_prompt": "Hires negative prompt",
 }
+SAME = {"hr_checkpoint_name": "Use same checkpoint", "hr_sampler_name": "Use same sampler", "hr_scheduler": "Use same scheduler"}
 
 
 def options_from_infotext(values: dict, options: Options) -> list[tuple[str, str, object]]:
@@ -56,6 +61,11 @@ def options_from_infotext(values: dict, options: Options) -> list[tuple[str, str
 def fields_from_infotext(values: dict) -> dict:
     found = {field: values[label] for field, label in FIELDS_FROM_INFOTEXT.items() if values.get(label) is not None}
     found["sampler_name"], found["scheduler"] = resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
+    sampler, scheduler = resolve_sampler(
+        *(values.get(first if values.get(label) in (None, same) else label) for first, label, same in (
+            ("Sampler", "Hires sampler", SAME["hr_sampler_name"]), ("Schedule type", "Hires schedule type", SAME["hr_scheduler"]))))
+    found["hr_sampler_name"] = sampler if sampler != values.get("Sampler") else SAME["hr_sampler_name"]
+    found["hr_scheduler"] = scheduler if scheduler != values.get("Schedule type") else SAME["hr_scheduler"]
     found["enable_hr"] = "Denoising strength" in values and any(
         label in values for label in ("Hires upscale", "Hires upscaler", "Hires resize-1"))
     return found
@@ -79,7 +89,10 @@ def apply_infotext(request: Txt2ImgRequest, options: Options):
 
 def check_supported(request: Txt2ImgRequest):
     if request.enable_hr:
-        raise RequestError(501, "Hires fix is not implemented yet")
+        if request.hr_checkpoint_name not in (None, "", SAME["hr_checkpoint_name"]):
+            raise RequestError(501, "Hires fix with another checkpoint is not implemented")
+        if request.firstpass_image:
+            raise RequestError(501, "firstpass_image is not implemented")
     for name in ("restore_faces", "tiling"):
         if getattr(request, name):
             raise RequestError(501, f"{name} is not implemented")
@@ -91,17 +104,36 @@ def check_supported(request: Txt2ImgRequest):
         raise RequestError(422, f"always on script {name} not found")
 
 
+def find_sampler(name: str | None, scheduler: str | None) -> tuple[str, str]:
+    sampler, scheduler = resolve_sampler(name, scheduler)
+    if sampler not in SAMPLERS_MAP:
+        raise RequestError(400, f"Sampler not found: {sampler} is not implemented")
+    return sampler, scheduler
+
+
+def make_hires(r: dict) -> HiresConfig | None:
+    if not r["enable_hr"]:
+        return None
+    sampler, scheduler = (None if r[name] in ("", SAME[name]) else r[name] for name in ("hr_sampler_name", "hr_scheduler"))
+    if sampler:
+        sampler, found = find_sampler(sampler, scheduler)
+        scheduler = scheduler or (found if found != "Automatic" else None)
+    strength = 0.75 if r["denoising_strength"] is None else r["denoising_strength"]  # A1111 fails if it is not set
+    return HiresConfig(strength, r["hr_scale"], r["hr_resize_x"], r["hr_resize_y"], r["hr_upscaler"], r["hr_second_pass_steps"], sampler,
+                       resolve_sampler(None, scheduler, False)[1] if scheduler else None, r["hr_prompt"], r["hr_negative_prompt"])
+
+
 def make_config(request: Txt2ImgRequest) -> GenerationConfig:
     # null means the default
     r = {name: Txt2ImgRequest.model_fields[name].default if value is None else value for name, value in dict(request).items()}
-    sampler, scheduler = resolve_sampler(r["sampler_name"] or r["sampler_index"], r["scheduler"])
-    if sampler not in SAMPLERS_MAP:
-        raise RequestError(400, f"Sampler not found: {sampler} is not implemented")
+    if r["firstphase_width"] or r["firstphase_height"]:  # an old way to set the size of the first pass
+        r["width"], r["height"] = r["firstphase_width"], r["firstphase_height"]
+    sampler, scheduler = find_sampler(r["sampler_name"] or r["sampler_index"], r["scheduler"])
     chosen = r["scheduler"] or (scheduler if scheduler != "Automatic" else None)
     sampler, scheduler = resolve_sampler(sampler, chosen, convert_automatic=False)
     names = ("prompt", "negative_prompt", "width", "height", "steps", "cfg_scale", "seed", "subseed", "subseed_strength",
              "seed_resize_from_w", "seed_resize_from_h", "batch_size", "n_iter")
-    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, **{name: r[name] for name in names})
+    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, hires=make_hires(r), **{name: r[name] for name in names})
 
 
 def make_settings(request: Txt2ImgRequest, options: Options):
@@ -120,7 +152,8 @@ def make_settings(request: Txt2ImgRequest, options: Options):
 
 class Service:
     def __init__(self, checkpoints: CheckpointList, loras: LoraLibrary | None, options: Options, out: str | Path,
-                 embeddings: str | Path | None = None, device="cuda", wildcards: str | Path | None = None):
+                 embeddings: str | Path | None = None, device="cuda", wildcards: str | Path | None = None,
+                 upscalers: UpscalerLibrary | None = None):
         self.checkpoints = checkpoints
         self.loras = loras
         self.options = options
@@ -128,6 +161,7 @@ class Service:
         self.embeddings = embeddings
         self.wildcards = Path(wildcards) if wildcards else None  # for the tag completion
         self.device = device
+        self.upscalers = upscalers or UpscalerLibrary(device=device)
         self.state = State()
         self.lock = threading.Lock()  # for the pipeline
         self.options_lock = threading.Lock()
@@ -150,7 +184,8 @@ class Service:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             log.info("Loading %s", info.name)
-            self.pipeline = Pipeline.load(info.path, self.device, self.checkpoints.hash_cache, loras=self.loras, embeddings=self.embeddings)
+            self.pipeline = Pipeline.load(info.path, self.device, self.checkpoints.hash_cache, loras=self.loras, embeddings=self.embeddings,
+                                          upscalers=self.upscalers)
             self.loaded = info.path
             self.checkpoints.update_hashes()
         return self.pipeline
@@ -195,7 +230,7 @@ class Service:
                     self.options.update(overrides)
             settings = make_settings(request, options)
 
-            self.state.begin("scripts_txt2img", config.n_iter, config.steps)
+            self.state.begin("scripts_txt2img", config.n_iter * (2 if config.hires else 1), config.steps)
             try:
                 if options["samples_format"].lower() not in FORMATS:
                     raise RequestError(500, "Invalid image format")

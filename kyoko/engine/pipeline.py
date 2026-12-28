@@ -1,4 +1,4 @@
-"""txt2img: prompts to images.
+"""txt2img with Hires fix: prompts to images.
 
 Ported from AUTOMATIC1111/stable-diffusion-webui modules/processing.py, sd_samplers_common.py,
 devices.py (AGPL-3.0).
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -16,16 +16,17 @@ import numpy as np
 import torch
 from PIL import Image
 
-from kyoko.config import EngineSettings, GenerationConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
 from kyoko.engine import lora
 from kyoko.engine.checkpoint import SDXLModel, load_checkpoint
 from kyoko.engine.denoiser import CFGDenoiser, ModelDenoiser, UNetRunner, autocast
 from kyoko.engine.hashes import file_sha256
-from kyoko.engine.infotext import create_infotext, model_params, sampling_params
+from kyoko.engine.infotext import create_infotext, hires_params, model_params, sampling_params
 from kyoko.engine.rng import ImageRNG
-from kyoko.engine.samplers import sample
+from kyoko.engine.samplers import img2img_steps, sample, sample_img2img
 from kyoko.engine.schedule import SAMPLERS_MAP, SCHEDULERS_MAP, DiscreteSchedule, get_sigmas, model_alphas_cumprod
 from kyoko.engine.text import Conditioner, EmbeddingDatabase
+from kyoko.engine.upscale import LATENT_MODES, UpscaleError, UpscalerLibrary, resize_image
 from kyoko.engine.vae import SCALE_FACTOR
 from kyoko.prompt import parser
 from kyoko.prompt.tokenizers import ClipGTokenizer, ClipLTokenizer
@@ -62,15 +63,45 @@ class Monitor:
     def interrupted(self) -> bool:
         return False
 
+    def pass_started(self, steps: int):
+        pass
+
     def step(self, i: int, preview: torch.Tensor):
         """preview: denoised latents without guidance."""
 
-    def batch_done(self):
-        pass
+    def pass_done(self):
+        """After every batch, with Hires fix twice."""
 
 
 class _Interrupted(Exception):
     pass
+
+
+@dataclass
+class _Run:
+    """What stays the same during one request."""
+
+    settings: EngineSettings
+    monitor: Monitor
+    record: Callable
+    use_loras: bool
+    empty_prompt: torch.Tensor | None
+    warnings: list[str]
+
+    def warn(self, messages: list[str]):
+        self.warnings += [m for m in dict.fromkeys(messages) if m not in self.warnings]
+
+
+def add_second_pass(first: dict, second: dict) -> dict:
+    """Joins the entries for the PNG text of both passes."""
+    second = dict(second)
+    schedule = second.pop("Schedule type", None)
+    if schedule not in (None, first.get("Schedule type")):
+        first = {**first, "Hires schedule type": schedule}
+    hashes = [x["Lora hashes"] for x in (first, second) if "Lora hashes" in x]
+    if hashes:
+        second["Lora hashes"] = ", ".join(dict.fromkeys(", ".join(hashes).split(", ")))
+    return {**first, **second}
 
 
 def _nothing(name, value):
@@ -83,12 +114,34 @@ def to_images(decoded: torch.Tensor) -> list[Image.Image]:
     return [Image.fromarray((255.0 * np.moveaxis(x.numpy(), 0, 2)).astype(np.uint8)) for x in decoded]
 
 
+def hires_size(width: int, height: int, hires: HiresConfig) -> tuple[int, int, int, int]:
+    """(width, height, truncate_x, truncate_y): the size to scale to, and what is then cut from the latent."""
+    x, y = hires.resize_x, hires.resize_y
+    if x == 0 and y == 0:
+        return int(width * hires.scale), int(height * hires.scale), 0, 0
+    if y == 0:
+        return x, x * height // width, 0, 0
+    if x == 0:
+        return y * width // height, y, 0, 0
+    to_x, to_y = (x, x * height // width) if width / height < x / y else (y * width // height, y)
+    return to_x, to_y, (to_x - x) // 8, (to_y - y) // 8
+
+
+def second_pass(config: GenerationConfig) -> GenerationConfig:
+    """What the second pass of Hires fix uses."""
+    c, h = config, config.hires
+    width, height, _, _ = hires_size(c.width, c.height, h)
+    return replace(c, prompt=h.prompt or c.prompt, negative_prompt=h.negative_prompt or c.negative_prompt, width=width, height=height,
+                   steps=h.steps or c.steps, sampler_name=h.sampler_name or c.sampler_name, scheduler=h.scheduler or c.scheduler)
+
+
 def check_config(config: GenerationConfig):
-    if config.sampler_name not in SAMPLERS_MAP:
-        raise GenerationError(f"Unknown sampler {config.sampler_name!r}. Available: {', '.join(SAMPLERS_MAP)}")
-    if config.scheduler not in SCHEDULERS_MAP:
-        labels = dict.fromkeys(s.label for s in SCHEDULERS_MAP.values())
-        raise GenerationError(f"Unknown scheduler {config.scheduler!r}. Available: {', '.join(labels)}")
+    for c in (config, second_pass(config)) if config.hires else (config,):
+        if c.sampler_name not in SAMPLERS_MAP:
+            raise GenerationError(f"Unknown sampler {c.sampler_name!r}. Available: {', '.join(SAMPLERS_MAP)}")
+        if c.scheduler not in SCHEDULERS_MAP:
+            labels = dict.fromkeys(s.label for s in SCHEDULERS_MAP.values())
+            raise GenerationError(f"Unknown scheduler {c.scheduler!r}. Available: {', '.join(labels)}")
     for name in ("width", "height"):
         value = getattr(config, name)
         if value < 64:  # the image size is rounded down to a multiple of 8, as in A1111
@@ -96,15 +149,24 @@ def check_config(config: GenerationConfig):
     for name in ("steps", "batch_size", "n_iter"):
         if getattr(config, name) < 1:
             raise GenerationError(f"{name} must be at least 1.")
+    if config.hires:
+        h = config.hires
+        if min(hires_size(config.width, config.height, h)[:2]) < 64:
+            raise GenerationError("Hires fix: the size must be at least 64.")
+        if not 0 <= h.denoising_strength <= 1:
+            raise GenerationError("denoising_strength must be between 0 and 1.")
+        if h.steps < 0:
+            raise GenerationError("Hires fix: steps must not be negative.")
 
 
 class Pipeline:
     def __init__(self, model: SDXLModel, device="cuda", loras: lora.LoraLibrary | None = None,
-                 embeddings: str | Path | None = None, model_hash: str | None = None):
+                 embeddings: str | Path | None = None, model_hash: str | None = None, upscalers: UpscalerLibrary | None = None):
         self.device = torch.device(device)
         self.model = model.to(self.device)
         self.loras = loras
         self.model_hash = model_hash
+        self.upscalers = upscalers or UpscalerLibrary(device=device)
         self.tokenizers = ClipLTokenizer(), ClipGTokenizer()
         self.embeddings = EmbeddingDatabase(self.tokenizers[0])
         if embeddings and Path(embeddings).is_dir():
@@ -165,11 +227,12 @@ class Pipeline:
     def _conditioner(self, settings):
         return Conditioner(self.model.clip_l, self.model.clip_g, *self.tokenizers, settings, self.embeddings.find)
 
-    def _encode(self, prompts, negative_prompts, config, settings, total_steps):
-        """Returns (cond, uncond, entries for the PNG text)."""
+    def _encode(self, prompts, negative_prompts, config, settings, steps, hires_steps=None):
+        """Returns (cond, uncond, entries for the PNG text). Steps are counted in UNet calls.
+        hires_steps: for the second pass, where `steps` are those of the first."""
         conditioner = self._conditioner(settings)
         size = {"width": config.width, "height": config.height}
-        arguments = total_steps, None, settings.use_old_scheduling
+        arguments = steps, hires_steps, settings.use_old_scheduling
         negative = parser.SdConditioning(negative_prompts, is_negative_prompt=True, **size)
         with autocast(self.dtype, self.device):
             uncond = parser.get_learned_conditioning(conditioner, negative, *arguments)
@@ -177,7 +240,7 @@ class Pipeline:
 
         info = {}
         if settings.use_old_scheduling:
-            old, new = (parser.get_learned_conditioning_prompt_schedules([*prompts, *negative_prompts], total_steps, None, x)
+            old, new = (parser.get_learned_conditioning_prompt_schedules([*prompts, *negative_prompts], steps, hires_steps, x)
                         for x in (False, True))
             if old != new:
                 info["Old prompt editing timelines"] = True
@@ -212,6 +275,115 @@ class Pipeline:
             result.append(x.cpu())
         return torch.stack(result)
 
+    def encode(self, images: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+        """images: 0..1. One image at a time. generator: on the CPU, whatever settings.randn_source is."""
+        vae = self.model.vae
+        result = []
+        for i in range(images.shape[0]):
+            noise = None
+            while True:
+                weight = next(vae.parameters())
+                x = images[i:i + 1].to(weight.device, weight.dtype) * 2 - 1
+                if noise is None:
+                    noise = torch.randn((1, 4, *(vae.latent_size(n) for n in x.shape[2:])), generator=generator).to(weight.device)
+                latent = SCALE_FACTOR * vae.encode(x, noise)
+                if not torch.isnan(latent[0, 0, 0, 0]):
+                    break
+                if weight.dtype == torch.float32:
+                    raise GenerationError("The VAE produced NaN.")
+                vae.to(torch.float32)  # A1111 does this only when decoding
+            result.append(latent)
+        return torch.cat(result)
+
+    # --- one pass ---------------------------------------------------------------------------------
+
+    def _prompts(self, run: _Run, config: GenerationConfig, first_steps: int | None = None):
+        """Merges the LoRAs and encodes the prompts of a batch. first_steps: of the first pass, for the second.
+        Returns (cond, uncond, entries for the PNG text)."""
+        c = config
+        prompts, tags = lora.parse_prompts([c.prompt] * c.batch_size)
+        warnings = []
+        info = self._apply_loras(tags if run.use_loras else [], warnings)
+        run.warn(warnings)
+        steps = SAMPLERS_MAP[c.sampler_name].total_steps(c.steps)
+        steps = (steps,) if first_steps is None else (first_steps, steps)
+        cond, uncond, encode_info = self._encode(prompts, [c.negative_prompt] * c.batch_size, c, run.settings, *steps)
+        return cond, uncond, {**info, **encode_info}
+
+    def _sample(self, run: _Run, config: GenerationConfig, cond, uncond, rng: ImageRNG, start=None, strength=None, fixed_steps=False,
+                prefix=""):
+        """start, strength: for img2img, the latent and the denoising strength. Returns (latents, entries for the PNG text).
+        After an interrupt the latents are the last preview."""
+        c, settings, record, monitor = config, run.settings, run.record, run.monitor
+        sampler = SAMPLERS_MAP[c.sampler_name]
+        schedule = DiscreteSchedule(model_alphas_cumprod(settings, self.model.ztsnr, self.device), settings.enable_quantization)
+        steps = (c.steps, c.steps) if start is None else img2img_steps(c.steps, strength, fixed_steps)
+        sigmas = get_sigmas(schedule, sampler, c.scheduler, steps[0], settings)
+        record(prefix + "sigmas", sigmas)
+        runner = UNetRunner(self.model.unet)
+
+        def unet(x, t, model_cond):
+            out = runner(x, t, model_cond)
+            record(prefix + "unet", {"x": x, "t": t, "out": out})
+            return out
+
+        denoiser = CFGDenoiser(ModelDenoiser(unet, schedule, self.model.v_prediction), cond, uncond, c.cfg_scale,
+                               settings, sampler.total_steps(steps[1]), run.empty_prompt)
+        last = start
+
+        def guided(x, sigma):
+            nonlocal last
+            if denoiser.last_cond is not None:
+                last = denoiser.last_cond
+            elif last is None:
+                last = x
+            if monitor.interrupted():
+                raise _Interrupted
+            return denoiser(x, sigma)
+
+        def step(i, x, denoised):
+            monitor.step(i, denoiser.last_cond)
+
+        monitor.pass_started(steps[1])
+        try:
+            if start is None:
+                latents = sample(guided, rng, sigmas, sampler, settings, step)
+            else:
+                latents = sample_img2img(guided, start, rng.next(), rng, sigmas, steps, sampler, settings, step)
+        except _Interrupted:
+            latents = last
+        record(prefix + "latent", latents)
+        if torch.isnan(latents[0, 0, 0, 0]):
+            raise GenerationError("The UNet produced NaN.")
+        return latents, {**sampling_params(c, settings, schedule, start is not None), **denoiser.infotext}
+
+    def _hires(self, run: _Run, config: GenerationConfig, latents, seeds, new_rng):
+        """The second pass. Returns (latents, entries for the PNG text)."""
+        h, c = config.hires, second_pass(config)
+        settings, interrupted = run.settings, run.monitor.interrupted
+        width, height, cut_x, cut_y = hires_size(config.width, config.height, h)
+        mode = LATENT_MODES.get("Latent" if h.upscaler is None else h.upscaler)
+        if mode:
+            start = torch.nn.functional.interpolate(latents, size=(height // 8, width // 8), **mode)
+        else:
+            # A1111 uses the global generator, which then holds the seed of the last image of the batch
+            generator = torch.Generator().manual_seed(int(seeds[-1]))
+            images = [resize_image(0, image, width, height, settings, self.upscalers, h.upscaler, interrupted, generator)
+                      for image in to_images(self.decode(latents))]
+            run.record("hires_images", images)
+            images = np.array([np.moveaxis(np.array(image).astype(np.float32) / 255.0, 2, 0) for image in images])
+            start = self.encode(torch.from_numpy(images), generator)
+        start = start[:, :, cut_y // 2:start.shape[2] - (cut_y + 1) // 2, cut_x // 2:start.shape[3] - (cut_x + 1) // 2]
+        run.record("hires_start", start)
+        run.monitor.pass_done()
+        if interrupted():
+            return start, {}
+
+        first_steps = SAMPLERS_MAP[config.sampler_name].total_steps(config.steps)
+        cond, uncond, info = self._prompts(run, c, first_steps)
+        latents, sampling_info = self._sample(run, c, cond, uncond, new_rng(start.shape[1:]), start, h.denoising_strength, True, "hires_")
+        return latents, {**info, **sampling_info}
+
     # --- txt2img ----------------------------------------------------------------------------------
 
     @torch.no_grad()
@@ -221,71 +393,47 @@ class Pipeline:
         images finished so far and the last preview of the current batch. Its seeds are those of the whole
         request. use_loras=False removes the LoRA tags from the prompt and does nothing else with them."""
         check_config(config)
-        c, sampler = config, SAMPLERS_MAP[config.sampler_name]
+        c = config
+        if c.hires and c.hires.upscaler not in (None, *LATENT_MODES, *self.upscalers.items):
+            raise GenerationError(f"could not find upscaler named {c.hires.upscaler}")
         seed, subseed = (random.randrange(4294967294) if s == -1 else int(s) for s in (c.seed, c.subseed))
         # with a variation, all images share the seed and differ in the variation seed
         total = range(c.batch_size * c.n_iter)
         result = Result(seeds=[seed + (i if c.subseed_strength == 0 else 0) for i in total], subseeds=[subseed + i for i in total])
 
         with tf32():
-            empty_prompt = self._get_empty_prompt(settings)
+            run = _Run(settings, monitor, record, use_loras, self._get_empty_prompt(settings), result.warnings)
             for n in range(c.n_iter):
                 if monitor.interrupted():
                     break
                 batch = slice(n * c.batch_size, (n + 1) * c.batch_size)
                 seeds, subseeds = result.seeds[batch], result.subseeds[batch]
 
-                prompts, tags = lora.parse_prompts([c.prompt] * c.batch_size)
-                warnings = []
-                info = self._apply_loras(tags if use_loras else [], warnings)
-                result.warnings += [w for w in warnings if w not in result.warnings]
-                total_steps = sampler.total_steps(c.steps)
-                cond, uncond, encode_info = self._encode(prompts, [c.negative_prompt] * c.batch_size, c, settings, total_steps)
+                def new_rng(shape=(4, c.height // 8, c.width // 8)):
+                    return ImageRNG(shape, seeds, settings, self.device, subseeds, c.subseed_strength,
+                                    c.seed_resize_from_h, c.seed_resize_from_w)
+
+                if record is not _nothing:
+                    record("noise", new_rng().next())
+
+                info = hires_params(c) if c.hires else {}
+                cond, uncond, prompt_info = self._prompts(run, c)
                 record("cond", cond)
                 record("uncond", uncond)
+                latents, sampling_info = self._sample(run, c, cond, uncond, new_rng())
+                info = {**info, **prompt_info, **model_params(settings, self.model.ztsnr), **sampling_info}
 
-                alphas = model_alphas_cumprod(settings, self.model.ztsnr, self.device)
-                schedule = DiscreteSchedule(alphas, settings.enable_quantization)
-                sigmas = get_sigmas(schedule, sampler, c.scheduler, c.steps, settings)
-                record("sigmas", sigmas)
+                if c.hires and not monitor.interrupted():
+                    try:
+                        latents, more = self._hires(run, c, latents, seeds, new_rng)
+                    except UpscaleError as error:
+                        raise GenerationError(str(error)) from error
+                    info = add_second_pass(info, more)
 
-                runner = UNetRunner(self.model.unet)
-
-                def unet(x, t, model_cond):
-                    out = runner(x, t, model_cond)
-                    record("unet", {"x": x, "t": t, "out": out})
-                    return out
-
-                denoiser = CFGDenoiser(ModelDenoiser(unet, schedule, self.model.v_prediction), cond, uncond, c.cfg_scale,
-                                       settings, total_steps, empty_prompt)
-
-                last = None
-
-                def guided(x, sigma):
-                    nonlocal last
-                    last = x if denoiser.last_cond is None else denoiser.last_cond
-                    if monitor.interrupted():
-                        raise _Interrupted
-                    return denoiser(x, sigma)
-
-                def step(i, x, denoised):
-                    monitor.step(i, denoiser.last_cond)
-
-                noise = ImageRNG((4, c.height // 8, c.width // 8), seeds, settings, self.device, subseeds,
-                                 c.subseed_strength, c.seed_resize_from_h, c.seed_resize_from_w)
-                try:
-                    latents = sample(guided, noise, sigmas, sampler, settings, step)
-                except _Interrupted:
-                    latents = last
-                record("latent", latents)
-                if torch.isnan(latents[0, 0, 0, 0]):
-                    raise GenerationError("The UNet produced NaN.")
                 images = to_images(self.decode(latents))
-                monitor.batch_done()
+                monitor.pass_done()
                 record("images", images)
 
-                info = {**info, **encode_info, **model_params(settings, self.model.ztsnr),
-                        **sampling_params(c, settings, schedule), **denoiser.infotext}
                 name = self.model.path.stem if self.model.path else None
                 for i, image in enumerate(images):
                     text = create_infotext(c, settings, c.prompt, c.negative_prompt, seeds[i], subseeds[i], name,
@@ -293,5 +441,5 @@ class Pipeline:
                     image.info["parameters"] = text
                     result.images.append(image)
                     result.infotexts.append(text)
-                result.extra = info
+                result.extra = {k: v for k, v in info.items() if v is not None}
         return result

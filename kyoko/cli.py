@@ -6,10 +6,10 @@ import argparse
 import re
 import sys
 import time
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
-from kyoko.config import EngineSettings, GenerationConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
 
 
 def parse_settings(items: list[str]) -> dict:
@@ -56,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-count", type=int, default=1, dest="n_iter")
     p.add_argument("--lora-dir", type=Path)
     p.add_argument("--embeddings-dir", type=Path)
+    hires, h = p.add_argument_group("Hires fix"), HiresConfig()
+    hires.add_argument("--hires", type=float, metavar="SCALE", help="a second pass at this scale, e.g. 1.5")
+    hires.add_argument("--hires-upscaler", default="Latent", help='"Latent", "Lanczos" or a model of --upscaler-dir')
+    hires.add_argument("--hires-steps", type=int, default=h.steps, help="0 = as in the first pass")
+    hires.add_argument("--denoising-strength", type=float, default=h.denoising_strength)
+    hires.add_argument("--upscaler-dir", type=Path, action="append", default=[], help="folder with ESRGAN models")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="an EngineSettings field, e.g. randn_source=CPU")
     p.add_argument("--out", type=Path, default=Path("outputs"))
     p.add_argument("--device", default="cuda")
@@ -66,20 +72,23 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     settings = EngineSettings(**parse_settings(args.set))
     names = {f.name for f in fields(GenerationConfig)}
-    config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names})
+    config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names and k != "hires"})
+    if args.hires:
+        config = replace(config, hires=HiresConfig(args.denoising_strength, args.hires, upscaler=args.hires_upscaler, steps=args.hires_steps))
 
     # torch is slow to import: check the arguments first
     from kyoko.engine.checkpoint import CheckpointError
     from kyoko.engine.infotext import save_png
     from kyoko.engine.lora import LoraError, LoraLibrary
     from kyoko.engine.pipeline import GenerationError, Pipeline, check_config
+    from kyoko.engine.upscale import UpscalerLibrary
 
     try:
         check_config(config)
         start = time.perf_counter()
         library = LoraLibrary(args.lora_dir) if args.lora_dir else None
         pipeline = Pipeline.load(args.ckpt, args.device, hash_cache=args.out / "hashes.json", loras=library,
-                                 embeddings=args.embeddings_dir)
+                                 embeddings=args.embeddings_dir, upscalers=UpscalerLibrary(args.upscaler_dir, args.device))
         print(f"Loaded in {time.perf_counter() - start:.1f} s")
         start = time.perf_counter()
         result = pipeline.txt2img(config, settings)

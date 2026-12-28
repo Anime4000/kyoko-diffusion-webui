@@ -51,6 +51,30 @@ class EngineSettings:
     sd_noise_schedule: str = "Default"  # Default | Zero Terminal SNR
     use_downcasted_alpha_bar: bool = False
 
+    # img2img and Hires fix
+    img2img_extra_noise: float = 0.0
+
+    # upscalers
+    upscaler_for_img2img: str | None = None
+    ESRGAN_tile: int = 192  # 0 = no tiles
+    ESRGAN_tile_overlap: int = 8
+
+
+@dataclass(frozen=True)
+class HiresConfig:
+    """The second pass of Hires fix. None and "" mean: as in the first pass."""
+
+    denoising_strength: float = 0.75
+    scale: float = 2.0
+    resize_x: int = 0  # with resize_y instead of scale. 0: from the other one
+    resize_y: int = 0
+    upscaler: str | None = None  # a key of upscale.LATENT_MODES or the name of an upscaler. None: "Latent"
+    steps: int = 0  # 0: as in the first pass
+    sampler_name: str | None = None
+    scheduler: str | None = None
+    prompt: str = ""
+    negative_prompt: str = ""
+
 
 @dataclass(frozen=True)
 class GenerationConfig:
@@ -71,3 +95,4 @@ class GenerationConfig:
     seed_resize_from_h: int = 0
     batch_size: int = 1
     n_iter: int = 1
+    hires: HiresConfig | None = None

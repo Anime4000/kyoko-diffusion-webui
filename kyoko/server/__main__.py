@@ -14,6 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ckpt", type=Path, help="load this checkpoint first")
     p.add_argument("--lora-dir", type=Path)
     p.add_argument("--embeddings-dir", type=Path)
+    p.add_argument("--upscaler-dir", type=Path, action="append", default=[], help="folder with ESRGAN models. Can be given more than once.")
     p.add_argument("--wildcards-dir", type=Path, help="text files that the tag completion suggests after __")
     p.add_argument("--out", type=Path, default=Path("outputs"), help="saved images, hashes.json and config.json")
     p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 opens the server to the network. There is no password.")
@@ -33,6 +34,7 @@ def main(argv=None) -> int:
 
     from kyoko.engine.checkpoint import CheckpointError
     from kyoko.engine.lora import LoraLibrary
+    from kyoko.engine.upscale import UpscalerLibrary
     from kyoko.server.app import LOCAL, create_app
     from kyoko.server.checkpoints import CheckpointList
     from kyoko.server.options import Options
@@ -44,7 +46,7 @@ def main(argv=None) -> int:
         if args.ckpt:
             options.data["sd_model_checkpoint"] = checkpoints.add(args.ckpt).name
         service = Service(checkpoints, LoraLibrary(args.lora_dir) if args.lora_dir else None, options, args.out,
-                          args.embeddings_dir, args.device, args.wildcards_dir)
+                          args.embeddings_dir, args.device, args.wildcards_dir, UpscalerLibrary(args.upscaler_dir, args.device))
         service.load_selected()
     except (CheckpointError, RequestError, OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

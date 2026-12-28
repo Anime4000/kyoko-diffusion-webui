@@ -29,6 +29,11 @@ def quote(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def number(value):
+    """2.0 -> 2, as the page of A1111 sends it."""
+    return int(value) if value == int(value) else value
+
+
 def model_params(settings: EngineSettings, ztsnr: bool) -> dict:
     result = {}
     if settings.use_downcasted_alpha_bar:
@@ -38,7 +43,7 @@ def model_params(settings: EngineSettings, ztsnr: bool) -> dict:
     return result
 
 
-def sampling_params(config: GenerationConfig, settings: EngineSettings, model: DiscreteSchedule) -> dict:
+def sampling_params(config: GenerationConfig, settings: EngineSettings, model: DiscreteSchedule, img2img=False) -> dict:
     """What the sampler adds: only values that are not the default."""
     s = settings
     sampler = SAMPLERS_MAP[config.sampler_name]
@@ -59,7 +64,9 @@ def sampling_params(config: GenerationConfig, settings: EngineSettings, model: D
         if scheduler.label == "Beta":
             result["Beta schedule alpha"], result["Beta schedule beta"] = s.beta_dist_alpha, s.beta_dist_beta
 
-    if s.sgm_noise_multiplier:
+    if img2img and s.img2img_extra_noise > 0:
+        result["Extra noise"] = s.img2img_extra_noise
+    if s.sgm_noise_multiplier and not img2img:
         result["SGM noise multiplier"] = True
     options = OPTIONS[sampler.function]
     for option, label, default in (("eta", "Eta", 1.0), ("s_churn", "Sigma churn", 0.0), ("s_tmin", "Sigma tmin", 0.0),
@@ -70,6 +77,21 @@ def sampling_params(config: GenerationConfig, settings: EngineSettings, model: D
     return result
 
 
+def hires_params(config: GenerationConfig) -> dict:
+    """What Hires fix adds. The schedule type is known later and comes from sampling_params()."""
+    c, h = config, config.hires
+    return {
+        "Denoising strength": number(h.denoising_strength),
+        "Hires sampler": h.sampler_name if h.sampler_name not in (None, c.sampler_name) else None,
+        "Hires prompt": h.prompt if h.prompt not in ("", c.prompt) else None,
+        "Hires negative prompt": h.negative_prompt if h.negative_prompt not in ("", c.negative_prompt) else None,
+        "Hires schedule type": None,
+        **({"Hires resize": f"{h.resize_x}x{h.resize_y}"} if h.resize_x or h.resize_y else {"Hires upscale": number(h.scale)}),
+        **({"Hires steps": h.steps} if h.steps else {}),
+        **({"Hires upscaler": h.upscaler} if h.upscaler is not None else {}),
+    }
+
+
 def create_infotext(config: GenerationConfig, settings: EngineSettings, prompt: str, negative_prompt: str, seed: int,
                     subseed: int, model_name: str | None = None, model_hash: str | None = None,
                     extra: dict | None = None) -> str:
@@ -78,12 +100,11 @@ def create_infotext(config: GenerationConfig, settings: EngineSettings, prompt: 
     uses_ensd = (s.eta_noise_seed_delta != 0 and s.eta_ancestral != 0
                  and SAMPLERS_MAP[c.sampler_name].options.get("uses_ensd", False))
     resize = c.seed_resize_from_w > 0 and c.seed_resize_from_h > 0
-    cfg = int(c.cfg_scale) if c.cfg_scale == int(c.cfg_scale) else c.cfg_scale
     params = {
         "Steps": c.steps,
         "Sampler": c.sampler_name,
         "Schedule type": c.scheduler,
-        "CFG scale": cfg,
+        "CFG scale": number(c.cfg_scale),
         "Seed": seed,
         "Size": f"{c.width}x{c.height}",
         "Model hash": model_hash,
@@ -91,6 +112,7 @@ def create_infotext(config: GenerationConfig, settings: EngineSettings, prompt: 
         "Variation seed": subseed if c.subseed_strength != 0 else None,
         "Variation seed strength": c.subseed_strength if c.subseed_strength != 0 else None,
         "Seed resize from": f"{c.seed_resize_from_w}x{c.seed_resize_from_h}" if resize else None,
+        "Denoising strength": (extra or {}).get("Denoising strength"),
         "Clip skip": s.CLIP_stop_at_last_layers if s.CLIP_stop_at_last_layers > 1 else None,
         "ENSD": s.eta_noise_seed_delta if uses_ensd else None,
         "RNG": s.randn_source if s.randn_source != "GPU" else None,

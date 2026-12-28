@@ -119,10 +119,13 @@ def completions(service: Service) -> dict:
 PAGE_FIELDS = {
     "prompt": str, "negative_prompt": str, "steps": int, "sampler_name": str, "scheduler": str, "cfg_scale": float, "width": int, "height": int,
     "batch_size": int, "seed": int, "subseed": int, "subseed_strength": float, "seed_resize_from_w": int, "seed_resize_from_h": int,
+    "enable_hr": bool, "denoising_strength": float, "hr_scale": float, "hr_upscaler": str, "hr_second_pass_steps": int, "hr_resize_x": int,
+    "hr_resize_y": int, "hr_sampler_name": str, "hr_scheduler": str, "hr_prompt": str, "hr_negative_prompt": str,
 }
 NOT_SUPPORTED = {  # entries that change an image, and the value that does not
     "VAE": None, "VAE Encoder": "Full", "VAE Decoder": "Full", "Token merging ratio": None, "Tiling": None, "Face restoration": None,
     "Hypernet": None, "Refiner": None, "FP8 weight": "Disable", "Script": None, "ControlNet 0": None, "ADetailer model": None,
+    "Hires checkpoint": "Use same checkpoint",
 }
 
 

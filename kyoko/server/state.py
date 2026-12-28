@@ -40,10 +40,13 @@ class State(Monitor):
     def interrupted(self):
         return self.stop
 
+    def pass_started(self, steps):
+        self.sampling_step, self.sampling_steps = 0, steps
+
     def step(self, i, preview):
         self.sampling_step, self.preview = i, preview
 
-    def batch_done(self):
+    def pass_done(self):
         self.job_no += 1
         self.sampling_step = 0
 

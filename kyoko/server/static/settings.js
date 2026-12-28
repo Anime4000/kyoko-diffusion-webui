@@ -19,6 +19,11 @@ const SECTIONS = [
         ["sgm_noise_multiplier", "SGM noise multiplier", "check", null, "Match initial noise to official SDXL implementation. Only useful for reproducing images."],
         ["sd_noise_schedule", "Noise schedule for sampling", ["Default", "Zero Terminal SNR"], null, "For use with zero terminal SNR trained models."],
     ]],
+    ["Hires fix and upscaling", [
+        ["img2img_extra_noise", "Extra noise multiplier for img2img and hires fix", "number", {min: 0, max: 1}, "0 = disabled. Should be lower than denoising strength."],
+        ["ESRGAN_tile", "Tile size for ESRGAN upscalers", "whole", {min: 0, max: 512}, "0 = no tiling."],
+        ["ESRGAN_tile_overlap", "Tile overlap for ESRGAN upscalers", "whole", {min: 0, max: 48}, "Low values = visible seam."],
+    ]],
     ["Optimizations", [
         ["s_min_uncond", "Negative Guidance minimum sigma", "number", {min: 0, max: 15}, "Skips the negative prompt for some steps when the image is almost ready. 0 = off."],
         ["pad_cond_uncond", "Pad prompt/negative prompt", "check", null, "Faster when prompt and negative prompt have different lengths. Changes seeds."],

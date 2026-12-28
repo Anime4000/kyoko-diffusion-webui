@@ -171,6 +171,12 @@ class VAE(nn.Module):
         self.quant_conv = nn.Conv2d(2 * z, 2 * z, 1)
         self.post_quant_conv = nn.Conv2d(z, z, 1)
 
+    def latent_size(self, pixels: int) -> int:
+        """Of the encoder. Decoding needs a multiple of 8, encoding does not."""
+        for _ in self.config.ch_mult[1:]:
+            pixels = (pixels - 2) // 2 + 1  # Downsample: one pixel of padding at the end, then a 3x3 layer with stride 2
+        return pixels
+
     def encode(self, x, noise):
         """x: image in -1..1. noise: standard normal, same shape as the latent."""
         mean, logvar = self.quant_conv(self.encoder(x)).chunk(2, dim=1)

@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REFS = {
     "k-diffusion": ("https://github.com/crowsonkb/k-diffusion.git", "ab527a9a6d347f364e3d185ba6d714e22d80cb3c"),
     "generative-models": ("https://github.com/Stability-AI/generative-models.git", "45c443b316737a4ab6e40413d7794a7f5657c19f"),
+    "spandrel": ("https://github.com/chaiNNer-org/spandrel.git", "v0.3.4"),
     "a1111-sd-webui-tagcomplete": ("https://github.com/DominikDoom/a1111-sd-webui-tagcomplete.git", "4170882f90b47be130a0ff9314f663c230b9153d"),
 }
 

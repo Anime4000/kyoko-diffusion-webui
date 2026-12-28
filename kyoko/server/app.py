@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from kyoko.engine.infotext import parse_infotext, read_infotext
 from kyoko.engine.lora import LoraFile
 from kyoko.engine.schedule import SAMPLERS, SCHEDULERS
+from kyoko.engine.upscale import LATENT_MODES
 from kyoko.server import models
 from kyoko.server.images import decode_image, encode_image, image_grid, preview_images
 from kyoko.server.service import RequestError, Service
@@ -94,6 +95,15 @@ def create_app(service: Service, local_only: bool = True) -> FastAPI:
     def schedulers():
         return [{"name": s.name, "label": s.label, "aliases": s.aliases or None, "default_rho": s.default_rho,
                  "need_inner_model": s.needs_model} for s in SCHEDULERS]
+
+    @app.get("/sdapi/v1/upscalers", response_model=list[models.UpscalerItem])
+    def upscalers():
+        return [{"name": x.name, "model_name": None, "model_path": str(x.path) if x.path else None, "model_url": None, "scale": x.scale}
+                for x in list(service.upscalers.items.values())]
+
+    @app.get("/sdapi/v1/latent-upscale-modes", response_model=list[models.LatentUpscalerModeItem])
+    def latent_upscale_modes():
+        return [{"name": name} for name in LATENT_MODES]
 
     @app.get("/sdapi/v1/sd-models", response_model=list[models.SDModelItem])
     def sd_models():
