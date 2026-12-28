@@ -2,9 +2,9 @@
 
 | Source | License | Used in |
 |---|---|---|
-| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py` |
+| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py`, `kyoko/engine/attention.py`, `kyoko/engine/unet.py` |
 | [crowsonkb/k-diffusion](https://github.com/crowsonkb/k-diffusion) | MIT | `kyoko/engine/schedule.py` |
-| [Stability-AI/generative-models](https://github.com/Stability-AI/generative-models) | MIT | `kyoko/engine/schedule.py` |
+| [Stability-AI/generative-models](https://github.com/Stability-AI/generative-models) | MIT | `kyoko/engine/schedule.py`, `kyoko/engine/unet.py` |
 
 The project is AGPL-3.0, see `LICENSE`. Add a row here for every new port.
 

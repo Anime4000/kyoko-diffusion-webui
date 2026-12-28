@@ -13,7 +13,7 @@ Work top to bottom. A task is done when its check passes.
 
 - [x] **1.0 Setup.** Create the venv, fetch references, run all tests on the CUDA machine.
   Check: 0 failed, 0 skipped.
-- [ ] **1.1 UNet.** `kyoko/engine/unet.py` from sgm `openaimodel.py` and `attention.py`.
+- [x] **1.1 UNet.** `kyoko/engine/unet.py` from sgm `openaimodel.py` and `attention.py`.
   Keep the module names, so checkpoint keys load directly. Drop checkpointing, video and unused attention classes. Use SDP.
   Check: small random config, same weights in both, `torch.equal` on CPU. Full config on the `meta` device has the same key names and shapes.
 - [ ] **1.2 VAE.** `kyoko/engine/vae.py` from sgm `model.py`, encoder and decoder.
