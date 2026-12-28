@@ -22,6 +22,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from kyoko.config import EngineSettings
+from kyoko.engine.hashes import file_sha256
 from kyoko.engine.unet import timestep_embedding
 from kyoko.prompt import emphasis
 from kyoko.prompt.chunks import apply_padding, empty_chunk, no_embeddings, tokenize_line
@@ -208,6 +209,7 @@ class TextualInversion:
     name: str
     vec: dict[str, torch.Tensor]  # clip_l: (n, 768), clip_g: (n, 1280)
     path: Path | None = None
+    short_hash: str = ""  # for "TI hashes" in the PNG text
 
     @property
     def vectors(self) -> int:
@@ -240,8 +242,14 @@ class EmbeddingDatabase:
             if shapes != [CLIP_L.width, CLIP_G.width]:
                 skipped.append(path.name)
                 continue
-            self.add(TextualInversion(path.stem, {k: data[k].float() for k in ("clip_l", "clip_g")}, path))
+            vec = {k: data[k].float() for k in ("clip_l", "clip_g")}
+            self.add(TextualInversion(path.stem, vec, path, file_sha256(path)[:12]))
         return skipped
+
+    def remove(self, name: str):
+        self.by_name.pop(name, None)
+        for first_id, entries in self.by_first_id.items():
+            self.by_first_id[first_id] = [x for x in entries if x[1].name != name]
 
     def find(self, tokens, position):
         for ids, embedding in self.by_first_id.get(tokens[position], []):
@@ -292,10 +300,12 @@ class Conditioner:
         self.settings = settings
         self.find_embedding = find_embedding
         self.used_embeddings: dict[str, TextualInversion] = {}
+        self.has_emphasis = False
 
     @torch.no_grad()
     def get_learned_conditioning(self, batch) -> dict[str, torch.Tensor]:
         """batch: parser.SdConditioning. Returns crossattn (n, tokens, 2048) and vector (n, 2816)."""
+        self.has_emphasis |= any("(" in text or "[" in text for text in batch)
         contexts = []
         for encoder, tokenizer in self.encoders:
             context, pooled, used = encode_prompts(encoder, tokenizer, batch, self.settings, self.find_embedding)

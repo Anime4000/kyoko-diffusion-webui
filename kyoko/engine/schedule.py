@@ -38,9 +38,9 @@ def rescale_zero_terminal_snr(alphas_cumprod: torch.Tensor) -> torch.Tensor:
     return result
 
 
-def model_alphas_cumprod(settings: EngineSettings, ztsnr: bool = False) -> torch.Tensor:
-    """ztsnr: the checkpoint has a `ztsnr` key."""
-    alphas = sdxl_alphas_cumprod()
+def model_alphas_cumprod(settings: EngineSettings, ztsnr: bool = False, device="cpu") -> torch.Tensor:
+    """ztsnr: the checkpoint has a `ztsnr` key. The later math runs on `device`, as in A1111."""
+    alphas = sdxl_alphas_cumprod().to(device)
     if settings.use_downcasted_alpha_bar:
         alphas = alphas.half()
     if settings.sd_noise_schedule == "Zero Terminal SNR" or ztsnr:

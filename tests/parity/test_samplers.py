@@ -42,7 +42,7 @@ def a1111_sampler(ref, kdiff, monkeypatch):
     start = source.index("sampler_extra_params = {")
     exec(source[start:source.index("}", start) + 1], scope)
 
-    def run(info, settings, device, steps):
+    def run(info, settings, device, steps, scheduler="Automatic"):
         wrap = kdiff.external.DiscreteEpsDDPMDenoiser(None, schedule.sdxl_alphas_cumprod(), quantize=False)
 
         class Denoiser:
@@ -62,12 +62,13 @@ def a1111_sampler(ref, kdiff, monkeypatch):
         sampler.config = types.SimpleNamespace(options=info.options, total_steps=info.total_steps)
         noise = ref.rng.ImageRNG(SHAPE, SEEDS)
         # processing.py: values from the options unless the request sets them
-        p = types.SimpleNamespace(rng=noise, steps=steps, eta=None, cfg_scale=7, is_hr_pass=False, scheduler="Automatic",
+        p = types.SimpleNamespace(rng=noise, steps=steps, eta=None, cfg_scale=7, is_hr_pass=False, scheduler=scheduler,
                                   sampler_noise_scheduler_override=None, extra_generation_params={}, all_seeds=SEEDS,
                                   iteration=0, batch_size=len(SEEDS), s_min_uncond=0.0,
                                   **{name: getattr(ref.opts, name) for name in ("s_churn", "s_tmin", "s_noise")},
                                   s_tmax=ref.opts.s_tmax or float("inf"))
         result = sampler.sample(p, noise.next(), None, None)
+        run.infotext = p.extra_generation_params
         return result, sampler.model_wrap_cfg.calls
 
     return run

@@ -10,7 +10,6 @@ IA3, GLoRA and OFT are not ported.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ from safetensors import safe_open
 from safetensors.torch import load_file
 
 from kyoko.engine.denoiser import autocast
+from kyoko.engine.hashes import weights_sha256
 from kyoko.engine.text import CLIP_G, CLIP_L, TextualInversion
 from kyoko.engine.unet import GroupNorm32
 
@@ -88,18 +88,8 @@ class LoraFile:
     def short_hash(self) -> str:
         """12 characters, for "Lora hashes" in the PNG text."""
         if self._hash is None:
-            self._hash = self.metadata.get("sshs_model_hash") or weights_hash(self.path)
+            self._hash = self.metadata.get("sshs_model_hash") or weights_sha256(self.path)
         return self._hash[:12]
-
-
-def weights_hash(path: Path) -> str:
-    """sha256 without the safetensors header, as kohya and A1111 do."""
-    result = hashlib.sha256()
-    with open(path, "rb") as file:
-        file.seek(int.from_bytes(file.read(8), "little") + 8)
-        while chunk := file.read(1024 * 1024):
-            result.update(chunk)
-    return result.hexdigest()
 
 
 def natural_sort_key(text: str):
@@ -400,7 +390,7 @@ def load_lora(file: LoraFile, layers: dict[str, nn.Module]) -> Lora:
     embeddings = {}
     for name, data in bundled.items():
         if [data[k].shape[-1] if k in data else 0 for k in ("clip_l", "clip_g")] == [CLIP_L.width, CLIP_G.width]:
-            embeddings[name] = TextualInversion(name, {k: data[k].float() for k in ("clip_l", "clip_g")}, file.path)
+            embeddings[name] = TextualInversion(name, {k: data[k].float() for k in ("clip_l", "clip_g")}, file.path, file.name)
     return Lora(file, {key: create_layer(w, modules[key], key) for key, w in weights.items()}, embeddings, unmatched)
 
 

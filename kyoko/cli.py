@@ -1,0 +1,102 @@
+"""python -m kyoko.cli --ckpt model.safetensors --prompt "a lighthouse at sunset" """
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+from dataclasses import fields
+from pathlib import Path
+
+from kyoko.config import EngineSettings, GenerationConfig
+
+
+def parse_settings(items: list[str]) -> dict:
+    """NAME=VALUE with the type of the field in EngineSettings."""
+    known = {f.name: type(f.default) for f in fields(EngineSettings)}
+    result = {}
+    for item in items:
+        name, separator, value = item.partition("=")
+        if not separator or name not in known:
+            raise SystemExit(f"--set {item}: expected NAME=VALUE, NAME one of: {', '.join(known)}")
+        kind = known[name]
+        if kind is bool:
+            if value.lower() not in ("true", "false"):
+                raise SystemExit(f"--set {item}: expected true or false")
+            result[name] = value.lower() == "true"
+        else:
+            try:
+                result[name] = kind(value)
+            except ValueError:
+                raise SystemExit(f"--set {item}: expected {kind.__name__}") from None
+    return result
+
+
+def next_number(folder: Path) -> int:
+    numbers = [int(m[1]) for path in folder.glob("*.png") if (m := re.match(r"(\d+)-", path.name))]
+    return max(numbers, default=-1) + 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    defaults = GenerationConfig()
+    p = argparse.ArgumentParser(prog="python -m kyoko.cli", description="SDXL txt2img.")
+    p.add_argument("--ckpt", required=True, type=Path)
+    p.add_argument("--prompt", required=True)
+    p.add_argument("--negative", default="", dest="negative_prompt")
+    p.add_argument("--width", type=int, default=defaults.width)
+    p.add_argument("--height", type=int, default=defaults.height)
+    p.add_argument("--steps", type=int, default=defaults.steps)
+    p.add_argument("--cfg", type=float, default=defaults.cfg_scale, dest="cfg_scale")
+    p.add_argument("--sampler", default=defaults.sampler_name, dest="sampler_name")
+    p.add_argument("--scheduler", default=defaults.scheduler)
+    p.add_argument("--seed", type=int, default=-1)
+    p.add_argument("--batch-size", type=int, default=1)
+    p.add_argument("--batch-count", type=int, default=1, dest="n_iter")
+    p.add_argument("--lora-dir", type=Path)
+    p.add_argument("--embeddings-dir", type=Path)
+    p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="an EngineSettings field, e.g. randn_source=CPU")
+    p.add_argument("--out", type=Path, default=Path("outputs"))
+    p.add_argument("--device", default="cuda")
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = EngineSettings(**parse_settings(args.set))
+    names = {f.name for f in fields(GenerationConfig)}
+    config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names})
+
+    # torch is slow to import: check the arguments first
+    from kyoko.engine.checkpoint import CheckpointError
+    from kyoko.engine.infotext import save_png
+    from kyoko.engine.lora import LoraError, LoraLibrary
+    from kyoko.engine.pipeline import GenerationError, Pipeline, check_config
+
+    try:
+        check_config(config)
+        start = time.perf_counter()
+        library = LoraLibrary(args.lora_dir) if args.lora_dir else None
+        pipeline = Pipeline.load(args.ckpt, args.device, hash_cache=args.out / "hashes.json", loras=library,
+                                 embeddings=args.embeddings_dir)
+        print(f"Loaded in {time.perf_counter() - start:.1f} s")
+        start = time.perf_counter()
+        result = pipeline.txt2img(config, settings)
+    except (CheckpointError, GenerationError, LoraError, FileNotFoundError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+    print(f"Generated {len(result.images)} in {time.perf_counter() - start:.1f} s")
+    for warning in result.warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    args.out.mkdir(parents=True, exist_ok=True)
+    number = next_number(args.out)
+    for i, (image, text, seed) in enumerate(zip(result.images, result.infotexts, result.seeds)):
+        path = args.out / f"{number + i:05}-{seed}.png"
+        save_png(image, path, text)
+        print(path)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

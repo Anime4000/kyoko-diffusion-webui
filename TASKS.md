@@ -29,7 +29,7 @@ Work top to bottom. A task is done when its check passes.
   Check: against k-diffusion with a fake denoiser and the same noise, every sampler, 20 steps.
 - [x] **1.7 LoRA.** `kyoko/engine/lora.py`: LoRA, LoHa, LoKr, DoRA, both kohya and diffusers key names.
   Check: against `extensions-builtin/Lora`. After removal, weights equal the original exactly.
-- [ ] **1.8 Pipeline.** `kyoko/engine/pipeline.py` and `python -m kyoko.cli --ckpt ... --prompt ...`.
+- [x] **1.8 Pipeline.** `kyoko/engine/pipeline.py` and `python -m kyoko.cli --ckpt ... --prompt ...`.
   PNG `parameters` text uses the A1111 format.
   Check: an image is written, and its metadata loads in A1111 PNG Info.
 - [ ] **1.9 Full parity on the RTX 3090.** Write a small A1111 extension in `tools/a1111_dump/` that saves token ids, conditioning, start noise, sigmas, first UNet output, final latent and image. The user installs it in a working A1111, not in `a1111-ref`.
