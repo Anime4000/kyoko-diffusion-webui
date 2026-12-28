@@ -11,9 +11,12 @@ from pathlib import Path
 
 
 def _sha256(path, offset=0) -> str:
+    result = hashlib.sha256()
     with open(path, "rb") as file:
         file.seek(offset)
-        return hashlib.file_digest(file, "sha256").hexdigest()
+        while chunk := file.read(1024 * 1024):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def weights_sha256(path: str | Path) -> str:

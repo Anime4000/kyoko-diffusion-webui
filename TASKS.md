@@ -35,6 +35,8 @@ Work top to bottom. A task is done when its check passes.
 - [ ] **1.9 Full parity on the RTX 3090.** Write a small A1111 extension in `tools/a1111_dump/` that saves token ids, conditioning, start noise, sigmas, first UNet output, final latent and image. The user installs it in a working A1111, not in `a1111-ref`.
   Compare with the same Torch version, checkpoint and SDP attention: 20 seeds, Euler a and DPM++ 2M, with and without LoRA, eps and v-pred.
   Check: report the first stage that differs. Ask the user to approve the images before moving on.
+  Result, 2026-12-29, A1111 1.10.1, Torch 2.7.0+cu128, `waiIllustriousSDXL_v170` (eps): 80 of 80 runs equal at every stage. Approved by the user.
+  Open: the same runs with a v-prediction checkpoint.
 
 ## Step 2: API
 
