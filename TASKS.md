@@ -27,7 +27,7 @@ Work top to bottom. A task is done when its check passes.
   Check: against `sd_samplers_cfg_denoiser.py` with a fake UNet.
 - [x] **1.6 Samplers.** `kyoko/engine/samplers.py`: Euler, Euler a, DPM++ 2M first, then the rest of `SAMPLERS`.
   Check: against k-diffusion with a fake denoiser and the same noise, every sampler, 20 steps.
-- [ ] **1.7 LoRA.** `kyoko/engine/lora.py`: LoRA, LoHa, LoKr, DoRA, both kohya and diffusers key names.
+- [x] **1.7 LoRA.** `kyoko/engine/lora.py`: LoRA, LoHa, LoKr, DoRA, both kohya and diffusers key names.
   Check: against `extensions-builtin/Lora`. After removal, weights equal the original exactly.
 - [ ] **1.8 Pipeline.** `kyoko/engine/pipeline.py` and `python -m kyoko.cli --ckpt ... --prompt ...`.
   PNG `parameters` text uses the A1111 format.
