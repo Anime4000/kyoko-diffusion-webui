@@ -9,9 +9,12 @@
 </head>
 <body>
 <header id="quicksettings">
-  <label class="field" for="checkpoint">Stable Diffusion checkpoint</label>
+  <span class="field" id="checkpoint_label">Stable Diffusion checkpoint</span>
   <div class="row">
-    <select id="checkpoint" disabled><option>Loading...</option></select>
+    <div class="picker" id="checkpoint_picker">
+      <button type="button" id="checkpoint" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="checkpoint_list" aria-labelledby="checkpoint_label checkpoint" disabled>Loading...</button>
+      <ul id="checkpoint_list" role="listbox" aria-labelledby="checkpoint_label" hidden></ul>
+    </div>
     <button class="tool" id="refresh_checkpoints" title="Refresh the list" aria-label="Refresh the list">🔄</button>
   </div>
 </header>

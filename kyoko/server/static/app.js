@@ -1,5 +1,6 @@
 import {imageFile, readFile, readImage, setupImageField} from "./images.js";
 import {setupMask} from "./mask.js";
+import {makeBadge, setupPicker} from "./picker.js";
 import {editAttention, hasNetwork, toggleNetwork} from "./prompt.js";
 import {buildSettings, readSettings, setChoices, showSettings} from "./settings.js";
 import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "./suggest.js";
@@ -447,7 +448,7 @@ function setBusy(value) {
     $("interrupt").hidden = !value;
     $("interrupt").disabled = false;
     $("interrupt").textContent = "Interrupt";
-    $("checkpoint").disabled = $("refresh_checkpoints").disabled = value;
+    checkpoint.disabled = $("refresh_checkpoints").disabled = value;
     $("progress").hidden = !value;
     $("progress_bar").style.width = "0";
     $("progress_text").textContent = value ? "Waiting..." : "";
@@ -519,20 +520,22 @@ async function interrupt() {
 
 // --- checkpoints -----------------------------------------------------------------------------------
 
+const checkpoint = setupPicker($("checkpoint_picker"), attempt(changeCheckpoint));
+
 async function loadCheckpoints() {
-    const [models, options] = await Promise.all([api("sdapi/v1/sd-models"), api("sdapi/v1/options")]);
-    $("checkpoint").replaceChildren(...models.map(x => new Option(x.title)));
+    const [models, options] = await Promise.all([api("kyoko/checkpoints"), api("sdapi/v1/options")]);
+    checkpoint.items = models.map(x => ({value: x.title, text: x.title, kind: x.kind, note: x.problem}));
     // the title gets a hash when the file is loaded for the first time
     const name = text => (text ?? "").replace(/\s*\[[^\]]+\]\s*$/, "");
     const current = models.find(x => x.title == options.sd_model_checkpoint) ?? models.find(x => name(x.title) == name(options.sd_model_checkpoint));
-    $("checkpoint").value = current?.title ?? "";
-    $("checkpoint").disabled = busy;
+    checkpoint.value = current?.title ?? "";
+    checkpoint.disabled = busy;
 }
 
 async function changeCheckpoint() {
-    const title = $("checkpoint").value;
+    const title = checkpoint.value;
     showMessage("");
-    $("checkpoint").disabled = $("generate").disabled = true;
+    checkpoint.disabled = $("generate").disabled = true;
     $("generate").textContent = "Loading model...";
     try {
         await api("sdapi/v1/options", {sd_model_checkpoint: title});
@@ -556,8 +559,6 @@ async function loadCards() {
     $("lora_folder").replaceChildren(new Option("All folders", ""), ...folders.filter(Boolean).map(x => new Option(x)));
     $("lora_folder").value = folders.includes(before) ? before : "";
     $("lora_folder").hidden = !folders.some(Boolean);
-    $("lora_count").dataset.hidden = found.hidden.length;
-    $("lora_count").title = found.hidden.length ? `Not for SDXL: ${found.hidden.join(", ")}` : "";
     $("lora_cards").classList.toggle("pictures", cards.some(x => x.preview));
     showCards();
 }
@@ -566,7 +567,7 @@ function showCards() {
     const words = $("lora_search").value.toLowerCase().split(/\s+/).filter(Boolean);
     const folder = $("lora_folder").value, key = $("lora_sort").value;
     const shown = cards.filter(card => {
-        const text = `${card.folder}/${card.name} ${card.prompt} ${card.description}`.toLowerCase();
+        const text = `${card.folder}/${card.name} ${card.prompt} ${card.description} ${card.kind}`.toLowerCase();
         return words.every(word => text.includes(word)) && (!folder || card.folder == folder || card.folder.startsWith(`${folder}/`));
     });
     if (key == "name") shown.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: "base"}));
@@ -592,16 +593,24 @@ function showCards() {
             Object.assign(description, {className: "card-description", textContent: card.description});
             text.append(description);
         }
-        button.append(text);
+        button.append(text, makeBadge(card.kind));
+        if (!card.usable) {
+            button.classList.add("unusable");
+            button.setAttribute("aria-disabled", "true");
+            const reason = document.createElement("span");
+            Object.assign(reason, {className: "card-description", textContent: `Made for ${card.kind}. Kyoko only runs SDXL.`});
+            text.append(reason);
+        }
         button.addEventListener("click", () => {
+            if (!card.usable) return;
             setValue("prompt", toggleNetwork($("prompt").value, card.prompt));
             if (card.negative_prompt) setValue("negative_prompt", toggleNetwork($("negative_prompt").value, card.negative_prompt, true));
         });
         return button;
     }));
-    const hidden = Number($("lora_count").dataset.hidden);
+    const unusable = shown.filter(x => !x.usable).length;
     $("lora_count").textContent = (cards.length ? `${shown.length} of ${cards.length}` : "No LoRA found. Start the server with --lora-dir.")
-        + (hidden ? `, ${hidden} not for SDXL` : "");
+        + (unusable ? `, ${unusable} not for SDXL` : "");
     markCards();
 }
 
@@ -708,7 +717,6 @@ function connect() {
     $("viewer_previous").addEventListener("click", () => step(-1));
     $("viewer_next").addEventListener("click", () => step(1));
 
-    $("checkpoint").addEventListener("change", attempt(changeCheckpoint));
     $("refresh_checkpoints").addEventListener("click", attempt(async () => {
         await api("sdapi/v1/refresh-checkpoints", {});
         await loadCheckpoints();

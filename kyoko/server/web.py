@@ -23,6 +23,7 @@ from kyoko.engine.infotext import parse_infotext
 from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
 from kyoko.prompt import parser
 from kyoko.prompt.chunks import tokenize_line
+from kyoko.server.kinds import USABLE, lora_file_kind
 from kyoko.server.scripts import threshold_from_infotext
 from kyoko.server.service import RequestError, Service, fields_from_infotext, options_from_infotext
 
@@ -83,10 +84,12 @@ def lora_card(library: LoraLibrary, file: LoraFile) -> dict:
     negative = f"({user['negative text']}:1)" if user.get("negative text") else ""
     folder = file.path.parent.relative_to(library.folder).as_posix()
     description = user.get("description")
+    version = user.get("sd version") if user.get("sd version") in ("SD1", "SD2", "SDXL") else None  # set by hand in A1111
     return {
         "name": file.name, "folder": "" if folder == "." else folder, "prompt": prompt, "negative_prompt": negative,
         "description": (find_description(file) if description is None else description) or "",
         "version": user.get("sd version") if user.get("sd version") in ("SD1", "SD2", "SDXL", "Unknown") else lora_version(file),
+        "kind": version.replace("SD1", "SD1.5") if version else lora_file_kind(file.path, file.metadata),
         "preview": preview.stat().st_mtime if preview else None,  # changes when the picture does
         "modified": stat.st_mtime, "created": stat.st_ctime,
     }
@@ -104,7 +107,7 @@ def completions(service: Service) -> dict:
     loras = []
     for file in list(service.loras.files.values()) if service.loras else []:
         card = lora_card(service.loras, file)
-        if card["version"] in ("SDXL", "Unknown"):
+        if card["kind"] in USABLE:
             query = urllib.parse.urlencode({"name": file.name, "t": card["preview"]})
             loras.append([file.path.relative_to(service.loras.folder).as_posix(), file.path.stem.lower(),
                           user_metadata(file).get("preferred weight") or 0, f"kyoko/loras/preview?{query}" if card["preview"] else None])
@@ -199,10 +202,13 @@ class Files(StaticFiles):
 def add_web(app: FastAPI, service: Service):
     @app.get("/kyoko/loras")
     def loras():
-        """SDXL files and files that do not say what they are."""
         cards = [lora_card(service.loras, file) for file in list(service.loras.files.values())] if service.loras else []
-        shown = [card for card in cards if card["version"] in ("SDXL", "Unknown")]
-        return {"cards": shown, "hidden": [card["name"] for card in cards if card not in shown]}
+        return {"cards": [{**card, "usable": card["kind"] in USABLE} for card in cards]}
+
+    @app.get("/kyoko/checkpoints")
+    def checkpoints():
+        """Also the files that cannot be used, with the reason."""
+        return [{"title": x.title, "kind": x.kind, "problem": x.problem} for x in [*service.checkpoints.items, *service.checkpoints.others]]
 
     @app.get("/kyoko/loras/preview")
     def preview(name: str):

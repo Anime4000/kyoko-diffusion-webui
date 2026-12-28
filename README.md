@@ -50,7 +50,6 @@ Only this computer can connect. `--host 0.0.0.0` opens the server to the network
 Options, hashes and saved images are in `outputs/`.
 
 LoRA cards show `name.png` or `name.preview.png` next to the file, and read `name.json` from A1111's card editor.
-LoRAs that say they are for another model are hidden.
 
 ### Hires fix
 
@@ -84,6 +83,11 @@ The upscaler is a position in `/sdapi/v1/upscalers`, or a name.
 PNG Info shows the text stored in an image. "Send to txt2img", "Send to img2img" and "Send to inpaint" fill in its settings. The ↙️ button does the same with a text in the prompt field,
 or with the last generation if the field is empty. Options that differ from the current ones appear under "Override settings".
 The checkpoint is not changed; a message says if the image was made with another one.
+
+### Type badges
+
+LoRAs and checkpoints have a coloured badge with their type: SDXL, SD1.5, SD2, SD3, Flux, Anima or Unknown. It is read from the weights in the file, not
+from the file name. Files for other models than SDXL are shown but cannot be used. "Unknown" LoRAs can be tried.
 
 ### Tag complete
 

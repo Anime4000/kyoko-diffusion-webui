@@ -1,20 +1,19 @@
 """The list of checkpoints and the names they can be selected by.
 
 Ported from AUTOMATIC1111/stable-diffusion-webui modules/sd_models.py (AGPL-3.0). Files that are not SDXL
-are left out.
+are kept apart: the page shows them, the API does not.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-
-from safetensors import safe_open
 
 from kyoko.engine.checkpoint import CheckpointError, check_sdxl
 from kyoko.engine.hashes import cached_sha256
 from kyoko.engine.lora import natural_sort_key
+from kyoko.server.kinds import checkpoint_kind, read_shapes
 
 
 @dataclass
@@ -22,6 +21,8 @@ class CheckpointInfo:
     path: Path
     name: str  # path inside the folder
     sha256: str | None = None
+    kind: str = "SDXL"
+    problem: str | None = None  # why it cannot be used
 
     @property
     def hash(self) -> str | None:
@@ -54,6 +55,7 @@ class CheckpointList:
         self.hash_cache = hash_cache
         self.extra: list[Path] = []
         self.items: list[CheckpointInfo] = []
+        self.others: list[CheckpointInfo] = []  # files that cannot be used, shown greyed out
         self.refresh()
 
     def add(self, path: str | Path) -> CheckpointInfo:
@@ -67,22 +69,23 @@ class CheckpointList:
 
     @staticmethod
     def _check(path):
-        with safe_open(path, framework="pt") as file:
-            check_sdxl({key: tuple(file.get_slice(key).get_shape()) for key in file.keys()})
+        check_sdxl(read_shapes(path))
 
     def refresh(self):
-        found = []
+        found, others = [], []
         if self.folder:
             for path in sorted(self.folder.rglob("*.safetensors"), key=lambda p: natural_sort_key(str(p))):
                 if path.name.endswith(".vae.safetensors"):
                     continue
+                info = CheckpointInfo(path, str(path.relative_to(self.folder)))
                 try:
                     self._check(path)
-                except (CheckpointError, OSError):
-                    continue
+                    found.append(info)
+                except CheckpointError as error:
+                    others.append(replace(info, kind=checkpoint_kind(read_shapes(path)), problem=str(error)))
                 except Exception:  # SafetensorError has no public base class
-                    continue
-                found.append(CheckpointInfo(path, str(path.relative_to(self.folder))))
+                    others.append(replace(info, kind="Unknown", problem="The file is damaged or cannot be read."))
+        self.others = others
         self.items = [CheckpointInfo(path, path.name) for path in self.extra] + found
         self.update_hashes()
 

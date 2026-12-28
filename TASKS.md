@@ -62,5 +62,5 @@ Work top to bottom. A task is done when its check passes.
 ## Step 6, asked for by the user
 
 - [x] **6.1** Wildcards: `__name__` becomes a random line of a file, same lines as the extension.
-- [ ] **6.2** Coloured type badges (SDXL, Unknown, SD1.5, ...) for LoRAs and checkpoints, read from the file.
+- [x] **6.2** Coloured type badges (SDXL, Unknown, SD1.5, ...) for LoRAs and checkpoints, read from the file.
 - [ ] **6.3** Page style in the spirit of luci-theme-footstrap.

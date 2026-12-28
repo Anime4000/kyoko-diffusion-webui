@@ -108,6 +108,25 @@ input[type=color] { width: 76px; height: 34px; padding: 3px; }
 #time, #lora_count, #settings_message { color: var(--quiet); }
 #settings_message.error { color: var(--error); }
 
+.badge { flex: none; padding: 1px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600; line-height: 1.6; white-space: nowrap; color: var(--kind); background: color-mix(in srgb, var(--kind) 16%, var(--panel)); border: 1px solid color-mix(in srgb, var(--kind) 45%, transparent); --kind: var(--quiet); }
+.badge[data-kind="SDXL"] { --kind: light-dark(#1d4ed8, #7ab4ff); }
+.badge[data-kind="SDXL refiner"] { --kind: light-dark(#0e7490, #67d4e8); }
+.badge[data-kind="SD1.5"] { --kind: light-dark(#9a4a00, #f5b461); }
+.badge[data-kind="SD2"] { --kind: light-dark(#7e22ce, #cda2fb); }
+.badge[data-kind="SD3"], .badge[data-kind="Flux"] { --kind: light-dark(#be185d, #f79ac0); }
+.badge[data-kind="Anima"] { --kind: light-dark(#15803d, #7fd99a); }
+.picker { position: relative; flex: 1; min-width: 0; }
+.picker > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px; background: var(--input); text-align: left; }
+.picker > button::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 4px 0 2px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.picker-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker ul { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; min-width: 100%; width: max-content; max-width: min(720px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--input); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+.picker li { display: flex; align-items: center; gap: 16px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.picker li .picker-text { white-space: normal; overflow-wrap: anywhere; }
+.picker li.active { background: var(--secondary); }
+.picker li[aria-selected=true] { font-weight: 600; }
+.picker li[aria-disabled=true] { cursor: not-allowed; }
+.picker li[aria-disabled=true] .picker-text { color: var(--quiet); text-decoration: line-through; }
+
 .controls { flex-wrap: wrap; margin-bottom: 12px; }
 .controls select, .controls input { width: auto; }
 #lora_search { flex: 0 1 320px; }
@@ -119,6 +138,10 @@ input[type=color] { width: 76px; height: 34px; padding: 3px; }
 .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .card-text { position: relative; padding: 8px 10px; }
 .card img + .card-text { background: rgb(0 0 0 / .62); color: #fff; }
+.card .badge { position: absolute; top: 8px; right: 8px; background: color-mix(in srgb, var(--kind) 16%, var(--panel)); }
+.card:not(:has(img)) .card-text { padding-top: 34px; }
+.unusable .card-text, .unusable img { opacity: .5; }
+.unusable { cursor: not-allowed; }
 .card-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .card-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; }
 

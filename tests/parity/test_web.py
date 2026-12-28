@@ -200,14 +200,15 @@ def test_addresses(server, tmp_path):  # noqa: F811
     root = server.address
     with urllib.request.urlopen(root + "/") as page:
         assert b"<title>Kyoko Diffusion</title>" in page.read() and page.headers["Cache-Control"] == "no-cache"
-    for name, kind in {"app.js": "javascript", "prompt.js": "javascript", "settings.js": "javascript", "suggest.js": "javascript", "tags/danbooru.csv": "", "style.css": "text/css"}.items():
+    for name, kind in {"app.js": "javascript", "prompt.js": "javascript", "settings.js": "javascript", "suggest.js": "javascript", "picker.js": "javascript", "tags/danbooru.csv": "", "style.css": "text/css"}.items():
         with urllib.request.urlopen(f"{root}/{name}") as file:
             assert kind in file.headers["Content-Type"], name
 
     before, server.service.loras = server.service.loras, make_loras(tmp_path / "loras")
     try:
         answer = server.call("/kyoko/loras")[1]
-        assert {x["name"] for x in answer["cards"]} == {"plain", "full", "bare"} and answer["hidden"] == ["old"]
+        assert {x["name"] for x in answer["cards"]} == {"plain", "full", "bare"} | {"old"}
+        assert {x["name"]: (x["kind"], x["usable"]) for x in answer["cards"]} == {"plain": ("SDXL", True), "full": ("SDXL", True), "bare": ("Unknown", True), "old": ("SD1.5", False)}
         with urllib.request.urlopen(f"{root}/kyoko/loras/preview?name=full") as picture:
             assert picture.headers["Content-Type"] == "image/png"
         for name in ("plain", "nope", "../sub/full", "C:/x"):
