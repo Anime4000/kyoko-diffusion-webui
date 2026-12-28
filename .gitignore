@@ -9,3 +9,6 @@ venv/
 *.safetensors
 *.ckpt
 *.pt
+/webui-user.cmd
+/wildcards/
+/embeddings/

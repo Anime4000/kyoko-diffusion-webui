@@ -19,6 +19,20 @@ Status: early development. txt2img and img2img work in the web UI, over an A1111
 
 ## Use
 
+On Windows, start `webui-run.cmd`. It needs Python 3.11 and an NVIDIA card. The first start makes `.venv` and downloads the packages, about 3 GB.
+Later starts only check them, load the checkpoint and open the page in the browser. Arguments are passed on, for example `webui-run.cmd --port 7870`.
+
+Checkpoints are read from `models\Stable-diffusion`, or from `..\stable-diffusion-webui\models` if that folder does not exist here. `Lora`, `ESRGAN` and
+`RealESRGAN` are next to `Stable-diffusion`, as in A1111. For other folders, make a file `webui-user.cmd`:
+
+```
+set "MODELS=D:\path\to\models"
+set "PYTHON=D:\path\to\python.exe"
+set "SERVER_ARGS=--port 7870"
+```
+
+### Command line
+
 ```
 .venv\Scripts\python -m kyoko.cli --ckpt model.safetensors --prompt "a lighthouse at sunset" --lora-dir path\to\Lora
 ```
