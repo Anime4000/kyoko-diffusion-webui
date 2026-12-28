@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from kyoko.config import EngineSettings
-from kyoko.engine.infotext import parse_infotext
+from kyoko.engine.infotext import list_parameters, parse_infotext, split_infotext
 from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
 from kyoko.prompt import parser
 from kyoko.prompt.chunks import tokenize_line
@@ -228,6 +228,12 @@ def add_web(app: FastAPI, service: Service):
         if path is None:
             raise RequestError(404, "No such wildcard")
         return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
+
+    @app.post("/kyoko/infotext")
+    def infotext(request: PasteRequest):
+        """The parts of an image text, for PNG Info."""
+        prompt, negative, settings = split_infotext(request.text)
+        return {"prompt": prompt, "negative_prompt": negative, "parameters": list_parameters(settings)}
 
     @app.post("/kyoko/paste")
     def paste_text(request: PasteRequest):

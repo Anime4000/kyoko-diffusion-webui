@@ -349,7 +349,45 @@ function setupPromptDrop(area) {
 
 let pngText = "";
 
+function makeCard(name, content) {
+    const card = document.createElement("section"), title = document.createElement("h2");
+    card.className = "panel";
+    title.textContent = name;
+    if (typeof content == "string") {
+        const text = document.createElement("p");
+        text.textContent = content;
+        content = text;
+    }
+    card.append(title, content);
+    return card;
+}
+
+/** [[name, value], ...] as a table. Long values get a row of their own. */
+function makeTable(parameters) {
+    const table = document.createElement("dl");
+    table.append(...parameters.map(([name, value]) => {
+        const row = document.createElement("div"), key = document.createElement("dt"), content = document.createElement("dd");
+        row.classList.toggle("wide", value.length > 24);
+        key.textContent = name;
+        content.textContent = value;
+        row.append(key, content);
+        return row;
+    }));
+    return table;
+}
+
+/** Cards for the prompt, the negative prompt and the parameters. A text without parameters stays in one card. */
+async function makeInfoCards(info) {
+    const parts = await api("kyoko/infotext", {text: info});
+    if (!parts.parameters.length) return [makeCard("Text", info)];
+    return [parts.prompt && makeCard("Prompt", parts.prompt), parts.negative_prompt && makeCard("Negative prompt", parts.negative_prompt),
+        makeCard("Parameters", makeTable(parts.parameters))].filter(Boolean);
+}
+
+let pngNumber = 0;
+
 async function showPngInfo(data) {
+    const number = ++pngNumber;
     pngText = "";
     $("send_txt2img").disabled = true;
     $("pnginfo_img2img").disabled = $("pnginfo_inpaint").disabled = !data;
@@ -358,20 +396,16 @@ async function showPngInfo(data) {
     if (!data) return;
     try {
         const {info, items} = await api("sdapi/v1/png-info", {image: data});
+        const cards = info ? await makeInfoCards(info) : [];
+        // other texts in the file, for example of ComfyUI
+        cards.push(...Object.entries(items).filter(([, value]) => value !== info).map(([name, value]) => makeCard(name, typeof value == "string" ? value : JSON.stringify(value))));
+        if (number != pngNumber) return; // another image was chosen meanwhile
         pngText = info;
-        const entries = Object.entries({...info && {parameters: info}, ...items});
-        $("pnginfo_message").textContent = entries.length ? "" : "Nothing found in the image.";
-        $("pnginfo_entries").replaceChildren(...entries.map(([name, value]) => {
-            const entry = document.createElement("div"), title = document.createElement("h2"), content = document.createElement("p");
-            entry.className = "panel";
-            title.textContent = name;
-            content.textContent = typeof value == "string" ? value : JSON.stringify(value);
-            entry.append(title, content);
-            return entry;
-        }));
+        $("pnginfo_message").textContent = cards.length ? "" : "Nothing found in the image.";
+        $("pnginfo_entries").replaceChildren(...cards);
         $("send_txt2img").disabled = !info;
     } catch (error) {
-        $("pnginfo_message").textContent = error.message;
+        if (number == pngNumber) $("pnginfo_message").textContent = error.message;
     }
 }
 

@@ -82,7 +82,7 @@ The upscaler is a position in `/sdapi/v1/upscalers`, or a name.
 
 ### Settings from an image
 
-PNG Info shows the text stored in an image. "Send to txt2img", "Send to img2img" and "Send to inpaint" fill in its settings. The ↙️ button does the same with a text in the prompt field,
+PNG Info shows the text stored in an image, with a card each for the prompt, the negative prompt and the parameters. "Send to txt2img", "Send to img2img" and "Send to inpaint" fill in its settings. The ↙️ button does the same with a text in the prompt field,
 or with the last generation if the field is empty. Options that differ from the current ones appear under "Override settings".
 The checkpoint is not changed; a message says if the image was made with another one.
 

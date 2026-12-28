@@ -294,6 +294,16 @@ def test_paste_options_and_warnings():
     assert found["overrides"] == [] and len(found["warnings"]) == 2
 
 
+def test_infotext_parts(server):  # noqa: F811
+    text = ("a cat, <lora:x:1> Steps\nsecond line\nNegative prompt: bad,\nworse\nSteps: 30, Sampler: DPM++ 2M, Size: 1024x1536, "
+            'Lora hashes: "a: 1, b: 2", Wildcard prompt: "__x__, y", Tiling, Version: v1.10.1')
+    parts = server.call("/kyoko/infotext", {"text": text})[1]
+    assert (parts["prompt"], parts["negative_prompt"]) == ("a cat, <lora:x:1> Steps\nsecond line", "bad,\nworse")
+    assert parts["parameters"] == [["Steps", "30"], ["Sampler", "DPM++ 2M"], ["Size", "1024x1536"], ["Lora hashes", "a: 1, b: 2"],
+                                   ["Wildcard prompt", "__x__, y"], ["Version", "v1.10.1"], ["Other", "Tiling"]]
+    assert server.call("/kyoko/infotext", {"text": "only text"})[1] == {"prompt": "only text", "negative_prompt": "", "parameters": []}
+
+
 def test_paste_over_http(server):  # noqa: F811
     assert server.call("/kyoko/paste", {"text": "only a prompt"})[0] == 422
     assert server.call("/kyoko/paste", {"text": ""})[0] == 404

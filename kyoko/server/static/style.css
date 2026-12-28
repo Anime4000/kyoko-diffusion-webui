@@ -186,8 +186,13 @@ summary .check { display: inline-flex; }
 #pnginfo_columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 #pnginfo { display: grid; gap: 12px; }
 #pnginfo_message { color: var(--quiet); }
-#pnginfo_entries { display: grid; gap: 10px; }
-#pnginfo_entries h2 { font-size: 14px; margin: 0 0 4px; }
+#pnginfo_entries { display: grid; gap: 12px; }
+#pnginfo_entries h2 { font-size: 14px; margin: 0 0 6px; }
+#pnginfo_entries dl { display: grid; grid-auto-flow: dense; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 24px; margin: 0; }
+#pnginfo_entries dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+#pnginfo_entries .wide { grid-column: 1 / -1; }
+#pnginfo_entries dt { flex: none; max-width: 45%; color: var(--quiet); font-weight: 600; }
+#pnginfo_entries dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.65; }
 #pnginfo_entries p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #overrides { display: flex; flex-wrap: wrap; gap: 6px; }
 #overrides button { padding: 3px 10px; }

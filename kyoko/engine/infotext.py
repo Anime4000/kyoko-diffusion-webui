@@ -196,8 +196,8 @@ def _old_hires_size(values: dict):
     values["Hires resize-1"], values["Hires resize-2"] = full_width, full_height
 
 
-def parse_infotext(text: str) -> dict:
-    """A1111's names. A size becomes two entries, Size-1 and Size-2. Values stay text."""
+def split_infotext(text: str) -> tuple[str, str, str]:
+    """(prompt, negative prompt, line with the settings)"""
     prompt, negative_prompt, in_negative = "", "", False
     *lines, last = text.strip().split("\n")
     if len(PARAM.findall(last)) < 3:
@@ -212,7 +212,19 @@ def parse_infotext(text: str) -> dict:
             negative_prompt += ("" if negative_prompt == "" else "\n") + line
         else:
             prompt += ("" if prompt == "" else "\n") + line
+    return prompt, negative_prompt, last
 
+
+def list_parameters(settings: str) -> list[tuple[str, str]]:
+    """The settings as written, without defaults. What is not "name: value" comes last, so nothing is lost."""
+    found = [(key, value) for key, value in ((k, str(unquote(v))) for k, v in PARAM.findall(settings)) if value]
+    rest = PARAM.sub("", settings).strip(" ,")
+    return found + ([("Other", rest)] if rest else [])
+
+
+def parse_infotext(text: str) -> dict:
+    """A1111's names. A size becomes two entries, Size-1 and Size-2. Values stay text."""
+    prompt, negative_prompt, last = split_infotext(text)
     result = {}
     for key, value in PARAM.findall(last):
         if not value:
