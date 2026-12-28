@@ -10,7 +10,7 @@ Status: early development. txt2img and img2img work in the web UI, over an A1111
 | Prompt parser, chunks, emphasis, tokenizers | Done, matches A1111 |
 | Noise and sigma schedules | Done, matches A1111 |
 | UNet, VAE, text encoders, samplers, LoRA | Done, each part matches A1111 |
-| Whole images compared with a running A1111 | 80 of 80 equal with an eps checkpoint, v-prediction open. See `tools/a1111_dump/` |
+| Whole images compared with a running A1111 | 80 of 80 equal with an eps checkpoint. v-prediction: only its parts are tested. See `tools/a1111_dump/` |
 | HTTP API: txt2img, img2img, progress, interrupt, options, lists, PNG info | Done |
 | Hires fix with latent and ESRGAN upscalers | Done, matches A1111 |
 | img2img and inpaint | Done, matches A1111 |
