@@ -1,0 +1,14 @@
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.7.0
+torchvision==0.22.0
+numpy==1.26.4
+scipy
+einops
+ftfy
+lark==1.1.2
+safetensors
+transformers==4.49.0
+open_clip_torch==2.32.0
+torchsde==0.2.6
+pillow
+tqdm
