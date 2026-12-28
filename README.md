@@ -1,3 +1,5 @@
+![shiratori ryuuko](example.png)
+
 # kyoko-diffusion-webui
 
 SDXL image generator with an A1111-style web UI and its own engine.
