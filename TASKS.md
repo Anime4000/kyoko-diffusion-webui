@@ -18,7 +18,7 @@ Work top to bottom. A task is done when its check passes.
   Check: small random config, same weights in both, `torch.equal` on CPU. Full config on the `meta` device has the same key names and shapes.
 - [x] **1.2 VAE.** `kyoko/engine/vae.py` from sgm `model.py`, encoder and decoder.
   Check: as 1.1.
-- [ ] **1.3 Text encoders.** `kyoko/engine/text.py`: both encoders, vector conditioning, textual inversion.
+- [x] **1.3 Text encoders.** `kyoko/engine/text.py`: both encoders, vector conditioning, textual inversion.
   Config must be built locally, with no download.
   Check: against `sd_hijack_clip.py` and `sd_models_xl.py` with random weights. Cover long prompts, emphasis and empty negative.
 - [ ] **1.4 Checkpoint loader.** `kyoko/engine/checkpoint.py`: safetensors only, detects `v_pred`, `ztsnr` and non-SDXL files.
