@@ -3,7 +3,7 @@
 SDXL image generator with an A1111-style web UI and its own engine.
 Target: the same image as A1111 for the same prompt, seed and settings.
 
-Status: early development. txt2img works from the command line and over an A1111-style HTTP API.
+Status: early development. txt2img works in the web UI, over an A1111-style HTTP API and from the command line.
 
 | Part | State |
 |---|---|
@@ -12,7 +12,8 @@ Status: early development. txt2img works from the command line and over an A1111
 | UNet, VAE, text encoders, samplers, LoRA | Done, each part matches A1111 |
 | Whole images compared with a running A1111 | Planned |
 | HTTP API: txt2img, progress, interrupt, options, lists, PNG info | Done |
-| Web UI, tag complete | Planned |
+| Web UI: txt2img, LoRA cards, settings | Done |
+| Tag complete, PNG Info page, Hires fix, img2img | Planned |
 
 ## Use
 
@@ -22,15 +23,18 @@ Status: early development. txt2img works from the command line and over an A1111
 
 Images are written to `outputs/`. `--help` lists all options. A1111 settings are set with `--set`, for example `--set randn_source=CPU`.
 
-### API
+### Web UI and API
 
 ```
 .venv\Scripts\python -m kyoko.server --ckpt-dir path\to\Stable-diffusion --lora-dir path\to\Lora
 ```
 
-Address: `http://127.0.0.1:7860`, documentation at `/docs`. Requests have the format of A1111's `/sdapi/v1`.
+Open `http://127.0.0.1:7860`. The API is documented at `/docs`. Requests have the format of A1111's `/sdapi/v1`.
 Only this computer can connect. `--host 0.0.0.0` opens the server to the network, without a password.
 Options, hashes and saved images are in `outputs/`.
+
+LoRA cards show `name.png` or `name.preview.png` next to the file, and read `name.json` from A1111's card editor.
+LoRAs that say they are for another model are hidden.
 
 Differences from A1111:
 

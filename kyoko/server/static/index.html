@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyoko Diffusion</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="quicksettings">
+  <label class="field" for="checkpoint">Stable Diffusion checkpoint</label>
+  <div class="row">
+    <select id="checkpoint" disabled><option>Loading...</option></select>
+    <button class="tool" id="refresh_checkpoints" title="Refresh the list" aria-label="Refresh the list">🔄</button>
+  </div>
+</header>
+
+<div class="tabs" role="tablist" aria-label="Pages">
+  <button role="tab" id="tab_txt2img" aria-controls="page_txt2img">txt2img</button>
+  <button role="tab" id="tab_settings" aria-controls="page_settings">Settings</button>
+</div>
+
+<main id="page_txt2img" role="tabpanel" aria-labelledby="tab_txt2img">
+  <section id="toprow">
+    <div id="prompts">
+      <div class="prompt">
+        <textarea id="prompt" rows="3" aria-label="Prompt" spellcheck="false" placeholder="Prompt&#10;(Press Ctrl+Enter to generate, Esc to interrupt)"></textarea>
+        <output class="counter" id="prompt_count" title="Tokens"></output>
+      </div>
+      <div class="prompt">
+        <textarea id="negative_prompt" rows="3" aria-label="Negative prompt" spellcheck="false" placeholder="Negative prompt&#10;(Press Ctrl+Enter to generate, Esc to interrupt)"></textarea>
+        <output class="counter" id="negative_prompt_count" title="Tokens"></output>
+      </div>
+    </div>
+    <div id="actions">
+      <button id="generate" class="primary">Generate</button>
+      <button id="interrupt" class="stop" hidden>Interrupt</button>
+      <div class="row tools">
+        <button class="tool" id="clear_prompt" title="Clear prompt" aria-label="Clear prompt">🗑️</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="txt2img">
+    <button role="tab" id="tab_generation" aria-controls="page_generation">Generation</button>
+    <button role="tab" id="tab_lora" aria-controls="page_lora">Lora</button>
+  </div>
+
+  <div id="page_generation" role="tabpanel" aria-labelledby="tab_generation">
+    <form id="settings" autocomplete="off">
+      <div class="panel columns three">
+        <div><label class="field" for="sampler_name">Sampling method</label><select id="sampler_name"></select></div>
+        <div><label class="field" for="scheduler">Schedule type</label><select id="scheduler"></select></div>
+        <div class="slider" data-id="steps" data-label="Sampling steps" data-min="1" data-max="150" data-step="1" data-value="20"></div>
+      </div>
+      <div class="panel size">
+        <div>
+          <div class="slider" data-id="width" data-label="Width" data-min="64" data-max="2048" data-step="8" data-value="1024"></div>
+          <div class="slider" data-id="height" data-label="Height" data-min="64" data-max="2048" data-step="8" data-value="1024"></div>
+        </div>
+        <button type="button" class="tool" id="switch_size" title="Switch width/height" aria-label="Switch width and height">⇅</button>
+        <div>
+          <div class="slider" data-id="n_iter" data-label="Batch count" data-min="1" data-max="100" data-step="1" data-value="1"></div>
+          <div class="slider" data-id="batch_size" data-label="Batch size" data-min="1" data-max="8" data-step="1" data-value="1"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="slider" data-id="cfg_scale" data-label="CFG Scale" data-min="1" data-max="30" data-step="0.5" data-value="7"></div>
+      </div>
+      <div class="panel">
+        <label class="field" for="seed">Seed</label>
+        <div class="row">
+          <input type="number" id="seed" step="1" min="-1" value="-1" required>
+          <button type="button" class="tool" id="random_seed" title="Set seed to -1, which will cause a new random number to be used every time" aria-label="Random seed">🎲️</button>
+          <button type="button" class="tool" id="reuse_seed" title="Reuse seed from last generation" aria-label="Reuse seed">♻️</button>
+          <label class="check"><input type="checkbox" id="seed_extra"> Extra</label>
+        </div>
+        <div id="seed_extras" hidden>
+          <div class="columns">
+            <div>
+              <label class="field" for="subseed">Variation seed</label>
+              <div class="row">
+                <input type="number" id="subseed" step="1" min="-1" value="-1" required>
+                <button type="button" class="tool" id="random_subseed" title="Random variation seed" aria-label="Random variation seed">🎲️</button>
+                <button type="button" class="tool" id="reuse_subseed" title="Reuse variation seed from last generation" aria-label="Reuse variation seed">♻️</button>
+              </div>
+            </div>
+            <div class="slider" data-id="subseed_strength" data-label="Variation strength" data-min="0" data-max="1" data-step="0.01" data-value="0"></div>
+          </div>
+          <div class="columns">
+            <div class="slider" data-id="seed_resize_from_w" data-label="Resize seed from width" data-min="0" data-max="2048" data-step="8" data-value="0"></div>
+            <div class="slider" data-id="seed_resize_from_h" data-label="Resize seed from height" data-min="0" data-max="2048" data-step="8" data-value="0"></div>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <section id="results" aria-label="Images">
+      <div id="gallery" class="panel">
+        <div id="progress" hidden><div id="progress_bar"></div><span id="progress_text"></span></div>
+        <button type="button" id="stage" disabled aria-label="Show full size"><img id="image" alt="" hidden><span id="empty">Images appear here</span></button>
+        <div id="thumbnails" role="group" aria-label="All images"></div>
+      </div>
+      <div class="row"><a id="download" class="button" hidden>💾 Save as</a></div>
+      <div id="message" role="alert" hidden></div>
+      <div id="infotext" class="panel" hidden></div>
+      <div id="time"></div>
+    </section>
+  </div>
+
+  <div id="page_lora" role="tabpanel" aria-labelledby="tab_lora" hidden>
+    <div class="row controls">
+      <input type="search" id="lora_search" placeholder="Search" aria-label="Search">
+      <select id="lora_folder" aria-label="Folder" hidden></select>
+      <label for="lora_sort">Sort:</label>
+      <select id="lora_sort">
+        <option value="path">Path</option><option value="name">Name</option>
+        <option value="created">Date Created</option><option value="modified">Date Modified</option>
+      </select>
+      <button class="tool" id="lora_direction" title="Change sort direction" aria-label="Change sort direction">↑</button>
+      <button class="tool" id="refresh_loras" title="Refresh the list" aria-label="Refresh the list">🔄</button>
+      <span id="lora_count"></span>
+    </div>
+    <div id="lora_cards"></div>
+  </div>
+</main>
+
+<main id="page_settings" role="tabpanel" aria-labelledby="tab_settings" hidden>
+  <div class="row"><button class="primary" id="apply_settings">Apply settings</button><span id="settings_message" role="status"></span></div>
+  <div id="options"></div>
+</main>
+
+<dialog id="viewer" aria-label="Full size image">
+  <button id="viewer_close" class="tool" aria-label="Close">✕</button>
+  <button id="viewer_previous" class="tool" aria-label="Previous image">❮</button>
+  <img id="viewer_image" alt="">
+  <button id="viewer_next" class="tool" aria-label="Next image">❯</button>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

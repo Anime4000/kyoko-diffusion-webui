@@ -1,0 +1,484 @@
+import {editAttention, hasNetwork, toggleNetwork} from "./prompt.js";
+import {buildSettings, readSettings, showSettings} from "./settings.js";
+
+const $ = id => document.getElementById(id);
+const STORED = "kyoko.txt2img";
+const NUMBERS = ["steps", "width", "height", "n_iter", "batch_size", "cfg_scale", "seed", "subseed", "subseed_strength",
+    "seed_resize_from_w", "seed_resize_from_h"];
+const FIELDS = ["prompt", "negative_prompt", "sampler_name", "scheduler", ...NUMBERS];
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+
+async function api(address, body, method = body === undefined ? "GET" : "POST") {
+    let answer;
+    try {
+        answer = await fetch(address, {method, headers: {"Content-Type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
+    } catch {
+        throw new Error("The server does not answer. Is it still running?");
+    }
+    const data = await answer.json().catch(() => null);
+    if (!answer.ok) {
+        const detail = Array.isArray(data?.detail) ? data.detail.map(x => `${x.loc.at(-1)}: ${x.msg}`).join("\n") : data?.detail || data?.errors;
+        throw new Error(detail || `Error ${answer.status}`);
+    }
+    return data;
+}
+
+function showMessage(text, warning = false) {
+    $("message").textContent = text;
+    $("message").classList.toggle("warning", warning);
+    $("message").hidden = !text;
+}
+
+const attempt = action => async event => {
+    try {
+        await action(event);
+    } catch (error) {
+        showMessage(error.message);
+    }
+};
+
+// --- tabs ------------------------------------------------------------------------------------------
+
+function setupTabs(list) {
+    const tabs = [...list.querySelectorAll("[role=tab]")];
+    const select = tab => {
+        for (const other of tabs) {
+            other.setAttribute("aria-selected", other == tab);
+            other.tabIndex = other == tab ? 0 : -1;
+            $(other.getAttribute("aria-controls")).hidden = other != tab;
+        }
+    };
+    list.addEventListener("click", event => event.target.closest("[role=tab]") && select(event.target));
+    list.addEventListener("keydown", event => {
+        const move = {ArrowRight: 1, ArrowLeft: -1}[event.key];
+        if (!move) return;
+        const next = tabs[(tabs.indexOf(event.target) + move + tabs.length) % tabs.length];
+        next.click(); // Settings loads its values on a click
+        next.focus();
+    });
+    select(tabs[0]);
+}
+
+// --- generation settings ---------------------------------------------------------------------------
+
+/** A slider and a number field with one value. The number field may go over the maximum of the slider. */
+function setupSlider(box) {
+    const {id, label, min, max, step, value} = box.dataset;
+    const head = document.createElement("div"), title = document.createElement("label");
+    const number = document.createElement("input"), range = document.createElement("input");
+    head.className = "slider-head";
+    Object.assign(title, {className: "field", htmlFor: id, textContent: label});
+    Object.assign(number, {type: "number", id, min, step: id == "cfg_scale" ? "any" : step, required: true, value});
+    Object.assign(range, {type: "range", min, max, step, value});
+    range.setAttribute("aria-label", label);
+    range.addEventListener("input", () => {
+        number.value = range.value;
+        number.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    number.addEventListener("input", () => { range.value = number.value; });
+    head.append(title, number);
+    box.append(head, range);
+}
+
+function setValue(id, value) {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("input", {bubbles: true}));
+}
+
+const readForm = () => Object.fromEntries(FIELDS.map(id => [id, NUMBERS.includes(id) ? Number($(id).value) : $(id).value]));
+
+function store() {
+    try {
+        localStorage.setItem(STORED, JSON.stringify({...readForm(), seed_extra: $("seed_extra").checked}));
+    } catch { /* storage is full or off */ }
+}
+
+function restore() {
+    let values = {};
+    try {
+        values = JSON.parse(localStorage.getItem(STORED)) ?? {};
+    } catch { /* not readable: start with the defaults */ }
+    for (const id of FIELDS) {
+        if (values[id] === undefined || values[id] === null) continue;
+        if ($(id).tagName == "SELECT" && ![...$(id).options].some(x => x.value == values[id])) continue;
+        setValue(id, values[id]);
+    }
+    $("seed_extra").checked = Boolean(values.seed_extra);
+    $("seed_extras").hidden = !$("seed_extra").checked;
+}
+
+function makeRequest() {
+    const wrong = NUMBERS.map($).find(input => !input.checkValidity() && !input.closest("[hidden]"));
+    if (wrong) {
+        $("tab_generation").click();
+        wrong.reportValidity();
+        return null;
+    }
+    const request = {...readForm(), save_images: true};
+    if (!$("seed_extra").checked) {
+        for (const id of ["subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]) delete request[id];
+    }
+    return request;
+}
+
+// --- token counter ---------------------------------------------------------------------------------
+
+let countTimer, countNumber = 0;
+function countTokens() {
+    clearTimeout(countTimer);
+    countTimer = setTimeout(async () => {
+        const number = ++countNumber;
+        const {prompt, negative_prompt, steps} = readForm();
+        const counts = await api("kyoko/token-count", {prompt, negative_prompt, steps: Math.trunc(steps) || 1}).catch(() => ({}));
+        if (number != countNumber) return; // a newer one is on its way
+        for (const id of ["prompt", "negative_prompt"]) $(`${id}_count`).textContent = counts[id]?.join("/") ?? "";
+    }, 300);
+}
+
+// --- gallery ---------------------------------------------------------------------------------------
+
+let images = [], selected = 0, info = null;
+
+function select(index) {
+    selected = (index + images.length) % images.length;
+    const {url, name} = images[selected];
+    $("image").src = $("viewer_image").src = url;
+    $("image").alt = $("viewer_image").alt = `Image ${selected + 1} of ${images.length}`;
+    Object.assign($("download"), {href: url, download: name, hidden: false});
+    $("infotext").textContent = info.infotexts[selected] ?? "";
+    $("infotext").hidden = !info.infotexts[selected];
+    [...$("thumbnails").children].forEach((x, i) => {
+        x.setAttribute("aria-pressed", i == selected);
+        // scrollIntoView() would move the page too
+        if (i == selected) $("thumbnails").scrollLeft = x.offsetLeft - ($("thumbnails").clientWidth - x.offsetWidth) / 2;
+    });
+}
+
+function showImages(answer) {
+    images.forEach(image => URL.revokeObjectURL(image.url));
+    info = JSON.parse(answer.info);
+    images = answer.images.map((text, i) => {
+        const bytes = Uint8Array.from(atob(text), x => x.charCodeAt(0));
+        const type = bytes[0] == 0x89 ? "png" : bytes[0] == 0xff ? "jpeg" : "webp";
+        const seed = info.all_seeds[i - info.index_of_first_image];
+        return {url: URL.createObjectURL(new Blob([bytes], {type: `image/${type}`})), name: `${seed ?? "grid"}.${type}`};
+    });
+    $("thumbnails").replaceChildren(...(images.length > 1 ? images : []).map(({url}, i) => {
+        const button = document.createElement("button"), image = document.createElement("img");
+        button.type = "button";
+        button.setAttribute("aria-label", `Image ${i + 1}`);
+        button.addEventListener("click", () => select(i));
+        Object.assign(image, {src: url, alt: ""});
+        button.append(image);
+        return button;
+    }));
+    showStage(images.length > 0);
+    if (images.length) select(0);
+}
+
+function showStage(hasImage) {
+    $("image").hidden = !hasImage;
+    $("empty").hidden = hasImage;
+    $("stage").disabled = !hasImage;
+}
+
+/** The seed of the selected image. The grid has the seed of its first image. */
+function reuse(id, seeds) {
+    if (!info) return;
+    setValue(id, info[seeds][Math.max(selected - info.index_of_first_image, 0)] ?? info[seeds][0]);
+}
+
+// --- generate --------------------------------------------------------------------------------------
+
+let busy = false;
+
+function setBusy(value) {
+    busy = value;
+    $("generate").hidden = value;
+    $("interrupt").hidden = !value;
+    $("interrupt").disabled = false;
+    $("interrupt").textContent = "Interrupt";
+    $("checkpoint").disabled = $("refresh_checkpoints").disabled = value;
+    $("progress").hidden = !value;
+    $("progress_bar").style.width = "0";
+    $("progress_text").textContent = value ? "Waiting..." : "";
+    if (!value) document.title = "Kyoko Diffusion";
+}
+
+const formatTime = seconds => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `${Math.round(seconds)}s`;
+
+/** Shows the progress until isDone() or, without it, until the server has nothing to do. */
+async function follow(isDone) {
+    for (;;) {
+        if (isDone?.()) return;
+        const found = await api("sdapi/v1/progress").catch(() => null);
+        if (isDone?.()) return;
+        if (!isDone && !found?.state.job_count) return;
+        if (found?.state.job_count) {
+            const percent = Math.floor(found.progress * 100);
+            const started = found.state.job_no > 0 || found.state.sampling_step > 0;
+            $("progress_bar").style.width = `${percent}%`;
+            $("progress_text").textContent = started ? `${percent}% ETA: ${formatTime(found.eta_relative)}` : "Starting...";
+            document.title = started ? `[${percent}%] Kyoko Diffusion` : "Kyoko Diffusion";
+            if (found.current_image) {
+                $("image").src = `data:image/png;base64,${found.current_image}`;
+                $("image").alt = "Preview";
+                $("image").hidden = false;
+                $("empty").hidden = $("stage").disabled = true;
+            }
+        }
+        await sleep(500);
+    }
+}
+
+async function generate() {
+    if (busy) return;
+    const request = makeRequest();
+    if (!request) return;
+    store();
+    showMessage("");
+    setBusy(true);
+    for (const id of ["thumbnails", "time"]) $(id).replaceChildren();
+    $("infotext").hidden = $("download").hidden = true;
+    $("stage").disabled = true;
+    const start = performance.now();
+    let done = false;
+    const progress = follow(() => done);
+    try {
+        const answer = await api("sdapi/v1/txt2img", request);
+        done = true;
+        showImages(answer);
+        showMessage((info.warnings ?? []).join("\n"), true);
+        $("time").textContent = `Time taken: ${((performance.now() - start) / 1000).toFixed(1)} sec.`;
+    } catch (error) {
+        done = true;
+        showStage(false);
+        images = [];
+        info = null;
+        showMessage(error.message);
+    }
+    setBusy(false);
+    await progress;
+}
+
+async function interrupt() {
+    if (!busy) return;
+    $("interrupt").textContent = "Interrupting...";
+    $("interrupt").disabled = true;
+    await api("sdapi/v1/interrupt", {});
+}
+
+// --- checkpoints -----------------------------------------------------------------------------------
+
+async function loadCheckpoints() {
+    const [models, options] = await Promise.all([api("sdapi/v1/sd-models"), api("sdapi/v1/options")]);
+    $("checkpoint").replaceChildren(...models.map(x => new Option(x.title)));
+    // the title gets a hash when the file is loaded for the first time
+    const name = text => (text ?? "").replace(/\s*\[[^\]]+\]\s*$/, "");
+    const current = models.find(x => x.title == options.sd_model_checkpoint) ?? models.find(x => name(x.title) == name(options.sd_model_checkpoint));
+    $("checkpoint").value = current?.title ?? "";
+    $("checkpoint").disabled = busy;
+}
+
+async function changeCheckpoint() {
+    const title = $("checkpoint").value;
+    showMessage("");
+    $("checkpoint").disabled = $("generate").disabled = true;
+    $("generate").textContent = "Loading model...";
+    try {
+        await api("sdapi/v1/options", {sd_model_checkpoint: title});
+    } finally {
+        $("generate").disabled = false;
+        $("generate").textContent = "Generate";
+        await loadCheckpoints();
+    }
+    countTokens();
+}
+
+// --- LoRA cards ------------------------------------------------------------------------------------
+
+let cards = [], ascending = true;
+
+async function loadCards() {
+    const found = await api("kyoko/loras");
+    cards = found.cards;
+    const folders = [...new Set(cards.map(x => x.folder))].sort();
+    const before = $("lora_folder").value;
+    $("lora_folder").replaceChildren(new Option("All folders", ""), ...folders.filter(Boolean).map(x => new Option(x)));
+    $("lora_folder").value = folders.includes(before) ? before : "";
+    $("lora_folder").hidden = !folders.some(Boolean);
+    $("lora_count").dataset.hidden = found.hidden.length;
+    $("lora_count").title = found.hidden.length ? `Not for SDXL: ${found.hidden.join(", ")}` : "";
+    $("lora_cards").classList.toggle("pictures", cards.some(x => x.preview));
+    showCards();
+}
+
+function showCards() {
+    const words = $("lora_search").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const folder = $("lora_folder").value, key = $("lora_sort").value;
+    const shown = cards.filter(card => {
+        const text = `${card.folder}/${card.name} ${card.prompt} ${card.description}`.toLowerCase();
+        return words.every(word => text.includes(word)) && (!folder || card.folder == folder || card.folder.startsWith(`${folder}/`));
+    });
+    if (key == "name") shown.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: "base"}));
+    else if (key != "path") shown.sort((a, b) => a[key] - b[key]); // the server sorts by path
+    if (!ascending) shown.reverse();
+
+    $("lora_cards").replaceChildren(...shown.map(card => {
+        const button = document.createElement("button"), text = document.createElement("span"), name = document.createElement("span");
+        button.type = "button";
+        button.className = "card";
+        button.title = card.prompt;
+        button.dataset.prompt = card.prompt;
+        if (card.preview) {
+            const image = document.createElement("img");
+            Object.assign(image, {loading: "lazy", alt: "", src: `kyoko/loras/preview?name=${encodeURIComponent(card.name)}&t=${card.preview}`});
+            button.append(image);
+        }
+        text.className = "card-text";
+        Object.assign(name, {className: "card-name", textContent: card.name});
+        text.append(name);
+        if (card.description) {
+            const description = document.createElement("span");
+            Object.assign(description, {className: "card-description", textContent: card.description});
+            text.append(description);
+        }
+        button.append(text);
+        button.addEventListener("click", () => {
+            setValue("prompt", toggleNetwork($("prompt").value, card.prompt));
+            if (card.negative_prompt) setValue("negative_prompt", toggleNetwork($("negative_prompt").value, card.negative_prompt, true));
+        });
+        return button;
+    }));
+    const hidden = Number($("lora_count").dataset.hidden);
+    $("lora_count").textContent = (cards.length ? `${shown.length} of ${cards.length}` : "No LoRA found. Start the server with --lora-dir.")
+        + (hidden ? `, ${hidden} not for SDXL` : "");
+    markCards();
+}
+
+function markCards() {
+    for (const card of $("lora_cards").children) {
+        const used = hasNetwork($("prompt").value, card.dataset.prompt);
+        card.classList.toggle("used", used);
+        card.setAttribute("aria-pressed", used);
+    }
+}
+
+// --- start -----------------------------------------------------------------------------------------
+
+function connect() {
+    document.querySelectorAll(".tabs").forEach(setupTabs);
+    document.querySelectorAll(".slider").forEach(setupSlider);
+    buildSettings($("options"));
+
+    $("generate").addEventListener("click", generate);
+    $("interrupt").addEventListener("click", attempt(interrupt));
+    $("settings").addEventListener("submit", event => event.preventDefault());
+    document.addEventListener("keydown", event => {
+        if (event.key == "Enter" && (event.ctrlKey || event.metaKey) && !$("page_txt2img").hidden) {
+            event.preventDefault();
+            generate();
+        } else if (event.key == "Escape" && !$("viewer").open) {
+            attempt(interrupt)();
+        }
+    });
+    for (const id of ["prompt", "negative_prompt"]) {
+        $(id).addEventListener("keydown", event => {
+            if (!(event.ctrlKey || event.metaKey) || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault();
+            const {text, start, end} = editAttention($(id).value, $(id).selectionStart, $(id).selectionEnd, event.key == "ArrowUp");
+            if (text != $(id).value) setValue(id, text);
+            $(id).setSelectionRange(start, end);
+        });
+        $(id).addEventListener("input", countTokens);
+    }
+    $("prompt").addEventListener("input", markCards);
+    $("steps").addEventListener("input", countTokens);
+    $("page_txt2img").addEventListener("input", store);
+    $("clear_prompt").addEventListener("click", () => {
+        if (!confirm("Delete prompt?")) return;
+        setValue("prompt", "");
+        setValue("negative_prompt", "");
+    });
+
+    $("switch_size").addEventListener("click", () => {
+        const width = $("width").value;
+        setValue("width", $("height").value);
+        setValue("height", width);
+    });
+    $("random_seed").addEventListener("click", () => setValue("seed", -1));
+    $("random_subseed").addEventListener("click", () => setValue("subseed", -1));
+    $("reuse_seed").addEventListener("click", () => reuse("seed", "all_seeds"));
+    $("reuse_subseed").addEventListener("click", () => reuse("subseed", "all_subseeds"));
+    $("seed_extra").addEventListener("change", () => {
+        $("seed_extras").hidden = !$("seed_extra").checked;
+        store();
+    });
+
+    const step = move => images.length && select(selected + move);
+    const keys = event => {
+        const move = {ArrowRight: 1, ArrowLeft: -1}[event.key];
+        if (move) step(move);
+    };
+    $("gallery").addEventListener("keydown", keys);
+    $("viewer").addEventListener("keydown", keys);
+    $("stage").addEventListener("click", () => $("viewer").showModal());
+    $("viewer_image").addEventListener("click", () => $("viewer").close());
+    $("viewer_close").addEventListener("click", () => $("viewer").close());
+    $("viewer_previous").addEventListener("click", () => step(-1));
+    $("viewer_next").addEventListener("click", () => step(1));
+
+    $("checkpoint").addEventListener("change", attempt(changeCheckpoint));
+    $("refresh_checkpoints").addEventListener("click", attempt(async () => {
+        await api("sdapi/v1/refresh-checkpoints", {});
+        await loadCheckpoints();
+    }));
+    $("refresh_loras").addEventListener("click", attempt(async () => {
+        await api("sdapi/v1/refresh-loras", {});
+        await loadCards();
+    }));
+    for (const id of ["lora_search", "lora_folder", "lora_sort"]) $(id).addEventListener("input", showCards);
+    $("lora_direction").addEventListener("click", () => {
+        ascending = !ascending;
+        $("lora_direction").textContent = ascending ? "↑" : "↓";
+        showCards();
+    });
+    $("tab_settings").addEventListener("click", attempt(async () => {
+        $("settings_message").textContent = "";
+        showSettings(await api("sdapi/v1/options"));
+    }));
+    $("apply_settings").addEventListener("click", async () => {
+        const values = readSettings();
+        if (!values) return;
+        try {
+            await api("sdapi/v1/options", values);
+            $("settings_message").textContent = "Settings saved.";
+            $("settings_message").className = "";
+        } catch (error) {
+            $("settings_message").textContent = error.message;
+            $("settings_message").className = "error";
+        }
+        countTokens();
+    });
+}
+
+async function start() {
+    connect();
+    const [samplers, schedulers] = await Promise.all([api("sdapi/v1/samplers"), api("sdapi/v1/schedulers")]);
+    $("sampler_name").replaceChildren(...samplers.map(x => new Option(x.name)));
+    $("scheduler").replaceChildren(...schedulers.map(x => new Option(x.label)));
+    restore();
+    countTokens();
+    await Promise.all([loadCheckpoints(), loadCards()]);
+
+    // the page was reloaded during a run
+    if ((await api("sdapi/v1/progress?skip_current_image=true")).state.job_count && !busy) {
+        setBusy(true);
+        await follow();
+        setBusy(false);
+        showStage(false);
+        showMessage("The images of the run that was active are in the output folder.", true);
+    }
+}
+
+attempt(start)();

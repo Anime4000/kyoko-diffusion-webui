@@ -259,10 +259,11 @@ def server(small, tmp_path_factory):  # noqa: F811
         assert thread.is_alive()
         time.sleep(0.01)
     port = running.servers[0].sockets[0].getsockname()[1]
+    root = f"http://127.0.0.1:{port}"
 
     def call(address, body=None, method=None, headers=None):
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(f"http://127.0.0.1:{port}/sdapi/v1/{address}", data, method=method,
+        request = urllib.request.Request(root + (address if address.startswith("/") else f"/sdapi/v1/{address}"), data, method=method,
                                          headers={"Content-Type": "application/json", **(headers or {})})
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
@@ -271,7 +272,7 @@ def server(small, tmp_path_factory):  # noqa: F811
             text = error.read().decode()
             return error.code, json.loads(text) if text.startswith("{") else text
 
-    yield types.SimpleNamespace(call=call, service=service, folder=folder)
+    yield types.SimpleNamespace(call=call, address=root, service=service, folder=folder)
     running.should_exit = True
     thread.join(10)
 

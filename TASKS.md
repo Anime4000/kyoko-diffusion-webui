@@ -43,7 +43,7 @@ Work top to bottom. A task is done when its check passes.
 
 ## Step 3: UI
 
-- [ ] **3.1** A1111 layout: checkpoint on top, prompts with Generate on the right, settings left, gallery right, tabs, LoRA cards.
+- [x] **3.1** A1111 layout: checkpoint on top, prompts with Generate on the right, settings left, gallery right, tabs, LoRA cards.
 - [ ] **3.2** Tag complete from a1111-sd-webui-tagcomplete (MIT): Danbooru tags, aliases, LoRA, embeddings, wildcards.
 - [ ] **3.3** PNG Info, and sending settings back to txt2img.
 

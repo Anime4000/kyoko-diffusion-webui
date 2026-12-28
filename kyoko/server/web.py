@@ -1,0 +1,148 @@
+"""The web page, and what it needs besides the A1111 API: LoRA cards and the token counter.
+
+Ported from AUTOMATIC1111/stable-diffusion-webui modules/ui_extra_networks.py, extra_networks.py, ui.py,
+sd_hijack.py, extensions-builtin/Lora/ui_extra_networks_lora.py, network.py (AGPL-3.0).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from kyoko.config import EngineSettings
+from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
+from kyoko.prompt import parser
+from kyoko.prompt.chunks import tokenize_line
+from kyoko.server.service import RequestError, Service
+
+log = logging.getLogger("kyoko")
+FOLDER = Path(__file__).parent / "static"
+PREVIEW_TYPES = ("png", "jpg", "jpeg", "webp", "gif")
+CHUNK = 75
+
+
+# --- LoRA cards -----------------------------------------------------------------------------------
+
+def lora_version(file: LoraFile) -> str:
+    """What the file says about itself. A file without metadata is "Unknown"."""
+    if str(file.metadata.get("ss_base_model_version", "")).startswith("sdxl_"):
+        return "SDXL"
+    if str(file.metadata.get("ss_v2", "")) == "True":
+        return "SD2"
+    return "SD1" if file.metadata else "Unknown"
+
+
+def find_preview(file: LoraFile) -> Path | None:
+    """name.png or name.preview.png next to the LoRA."""
+    base = str(file.path.with_suffix(""))
+    for kind in PREVIEW_TYPES:
+        for path in (Path(f"{base}.{kind}"), Path(f"{base}.preview.{kind}")):
+            if path.is_file():
+                return path
+    return None
+
+
+def user_metadata(file: LoraFile) -> dict:
+    """name.json, as written by A1111's card editor."""
+    path = file.path.with_suffix(".json")
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        log.warning("%s: %s", path, error)
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def find_description(file: LoraFile) -> str | None:
+    base = str(file.path.with_suffix(""))
+    for path in (Path(f"{base}.txt"), Path(f"{base}.description.txt")):
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")
+    return None
+
+
+def lora_card(library: LoraLibrary, file: LoraFile) -> dict:
+    user, stat, preview = user_metadata(file), file.path.stat(), find_preview(file)
+    name = file.name if file.alias.lower() in library.ambiguous else file.alias
+    prompt = f"<lora:{name}:{user.get('preferred weight') or 1}>"
+    if text := user.get("activation text"):
+        prompt += f" {text}"
+    negative = f"({user['negative text']}:1)" if user.get("negative text") else ""
+    folder = file.path.parent.relative_to(library.folder).as_posix()
+    description = user.get("description")
+    return {
+        "name": file.name, "folder": "" if folder == "." else folder, "prompt": prompt, "negative_prompt": negative,
+        "description": (find_description(file) if description is None else description) or "",
+        "version": user.get("sd version") if user.get("sd version") in ("SD1", "SD2", "SDXL", "Unknown") else lora_version(file),
+        "preview": preview.stat().st_mtime if preview else None,  # changes when the picture does
+        "modified": stat.st_mtime, "created": stat.st_ctime,
+    }
+
+
+# --- token counter --------------------------------------------------------------------------------
+
+def count_tokens(text: str, steps: int, tokenizer, settings: EngineSettings, find_embedding, positive=True) -> tuple[int, int]:
+    """(tokens, places). With prompt editing, of the longest version."""
+    texts = [text]
+    try:
+        texts, _ = parse_prompts(texts)
+        flat = parser.get_multicond_prompt_list(texts)[1] if positive else texts
+        schedules = parser.get_learned_conditioning_prompt_schedules(flat, steps)
+    except Exception:  # half-written prompts can fail
+        schedules = [[[steps, texts[0]]]]
+    count = max(tokenize_line(part, tokenizer, settings, find_embedding)[1] for schedule in schedules for _, part in schedule)
+    return count, math.ceil(max(count, 1) / CHUNK) * CHUNK
+
+
+class CountRequest(BaseModel):
+    prompt: str = ""
+    negative_prompt: str = ""
+    steps: int = 20
+
+
+# --- addresses ------------------------------------------------------------------------------------
+
+class Files(StaticFiles):
+    """The browser asks each time whether a file changed. Otherwise an update shows old code."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def add_web(app: FastAPI, service: Service):
+    @app.get("/kyoko/loras")
+    def loras():
+        """SDXL files and files that do not say what they are."""
+        cards = [lora_card(service.loras, file) for file in list(service.loras.files.values())] if service.loras else []
+        shown = [card for card in cards if card["version"] in ("SDXL", "Unknown")]
+        return {"cards": shown, "hidden": [card["name"] for card in cards if card not in shown]}
+
+    @app.get("/kyoko/loras/preview")
+    def preview(name: str):
+        file = service.loras.files.get(name) if service.loras else None
+        path = find_preview(file) if file else None
+        if path is None:
+            raise RequestError(404, "No preview")
+        return FileResponse(path)
+
+    @app.post("/kyoko/token-count")
+    def token_count(request: CountRequest):
+        pipeline = service.pipeline
+        if pipeline is None:  # a checkpoint is being loaded
+            return {"prompt": None, "negative_prompt": None}
+        settings, steps = service.options.engine_settings(), min(max(request.steps, 1), 150)
+        common = steps, pipeline.tokenizers[0], settings, pipeline.embeddings.find
+        return {"prompt": count_tokens(request.prompt, *common), "negative_prompt": count_tokens(request.negative_prompt, *common, positive=False)}
+
+    app.mount("/", Files(directory=FOLDER, html=True))  # last: it takes every other address

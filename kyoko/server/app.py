@@ -20,6 +20,7 @@ from kyoko.engine.schedule import SAMPLERS, SCHEDULERS
 from kyoko.server import models
 from kyoko.server.images import decode_image, encode_image, image_grid, preview_images
 from kyoko.server.service import RequestError, Service
+from kyoko.server.web import add_web
 
 log = logging.getLogger("kyoko")
 LOCAL = ("127.0.0.1", "localhost")
@@ -120,4 +121,5 @@ def create_app(service: Service, local_only: bool = True) -> FastAPI:
         items = {k: v.decode("utf8", errors="replace") if isinstance(v, bytes) else v for k, v in items.items()}
         return {"info": text or "", "items": items, "parameters": parse_infotext(text or "")}
 
+    add_web(app, service)
     return app
