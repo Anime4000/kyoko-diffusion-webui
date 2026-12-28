@@ -57,4 +57,4 @@ Work top to bottom. A task is done when its check passes.
 
 ## Step 5
 
-- [ ] **5.1** ControlNet for SDXL
+- [ ] **5.1** ControlNet for SDXL. Set aside by the user on 2026-12-29: rarely used. Do not start it without being asked. It would need OpenCV as a new dependency.
