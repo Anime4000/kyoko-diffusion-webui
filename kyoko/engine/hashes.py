@@ -23,20 +23,32 @@ def weights_sha256(path: str | Path) -> str:
     return _sha256(path, header + 8)
 
 
+def _read_cache(cache) -> dict:
+    try:
+        return json.loads(Path(cache).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def cached_sha256(path: str | Path, cache: str | Path) -> str | None:
+    """The hash if it is known and the file did not change."""
+    path = Path(path).resolve()
+    entry, stat = _read_cache(cache).get(str(path)), path.stat()
+    if entry and entry["size"] == stat.st_size and entry["mtime"] == stat.st_mtime:
+        return entry["sha256"]
+    return None
+
+
 def file_sha256(path: str | Path, cache: str | Path | None = None) -> str:
     """cache: JSON file that keeps the hashes of large files between runs."""
     if cache is None:
         return _sha256(path)
     cache, path = Path(cache), Path(path).resolve()
-    stat = path.stat()
-    try:
-        known = json.loads(cache.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        known = {}
-    entry = known.get(str(path))
-    if not entry or entry["size"] != stat.st_size or entry["mtime"] != stat.st_mtime:
-        entry = {"size": stat.st_size, "mtime": stat.st_mtime, "sha256": _sha256(path)}
-        known[str(path)] = entry
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(known, indent=2), encoding="utf-8")
-    return entry["sha256"]
+    if found := cached_sha256(path, cache):
+        return found
+    stat, result = path.stat(), _sha256(path)
+    known = _read_cache(cache)
+    known[str(path)] = {"size": stat.st_size, "mtime": stat.st_mtime, "sha256": result}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(known, indent=2), encoding="utf-8")
+    return result

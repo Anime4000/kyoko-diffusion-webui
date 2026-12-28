@@ -12,6 +12,7 @@ Current work: `TASKS.md`. Start at the first unchecked task.
 | `kyoko/config.py` | `EngineSettings` (A1111 options), `GenerationConfig` (one request) |
 | `kyoko/prompt/` | parser, 77-token chunks, emphasis, both tokenizers |
 | `kyoko/engine/` | noise, sigma schedules, sampler table |
+| `kyoko/server/` | HTTP API with the addresses of A1111 |
 | `tests/parity/` | runs real A1111 code beside ours |
 | `.refs/` | pinned k-diffusion and generative-models, gitignored |
 | `E:\a1111-ref` | A1111 `dev` source. READ ONLY, never edit |

@@ -7,13 +7,16 @@ sd_samplers_kdiffusion.py, sd_samplers_common.py, sd_models.py (AGPL-3.0).
 from __future__ import annotations
 
 import json
+import math
+import re
 
 from PIL import PngImagePlugin
 
 from kyoko import __version__
 from kyoko.config import EngineSettings, GenerationConfig
 from kyoko.engine.samplers import OPTIONS
-from kyoko.engine.schedule import SAMPLERS_MAP, SCHEDULERS_MAP, DiscreteSchedule
+from kyoko.engine.schedule import SAMPLERS, SAMPLERS_MAP, SCHEDULERS_MAP, DiscreteSchedule
+from kyoko.prompt import parser
 
 # Must not look like an A1111 version. A1111 turns on old behaviour for versions below 1.8.
 VERSION = f"kyoko-{__version__}"
@@ -103,3 +106,164 @@ def save_png(image, path, infotext: str):
     info = PngImagePlugin.PngInfo()
     info.add_text("parameters", infotext)
     image.save(path, format="PNG", pnginfo=info)
+
+
+# --- reading --------------------------------------------------------------------------------------
+
+PARAM = re.compile(r'\s*(\w[\w \-/]+):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)')
+IMAGE_SIZE = re.compile(r"^(\d+)x(\d+)$")
+IGNORED_IMAGE_INFO = {
+    "jfif", "jfif_version", "jfif_unit", "jfif_density", "dpi", "exif", "loop", "background", "timestamp", "duration",
+    "progressive", "progression", "icc_profile", "chromaticity", "photoshop",
+}
+DEFAULTS = {  # what a missing entry means
+    "Clip skip": "1", "Hires resize-1": 0, "Hires resize-2": 0, "Hires sampler": "Use same sampler",
+    "Hires schedule type": "Use same scheduler", "Hires checkpoint": "Use same checkpoint", "Hires prompt": "",
+    "Hires negative prompt": "", "Mask mode": "Inpaint masked", "Masked content": "original",
+    "Inpaint area": "Whole picture", "Masked area padding": 32,
+}
+LATER_DEFAULTS = {
+    "RNG": "GPU", "Schedule type": "Automatic", "Schedule max sigma": 0, "Schedule min sigma": 0, "Schedule rho": 0,
+    "VAE Encoder": "Full", "VAE Decoder": "Full", "FP8 weight": "Disable",
+}
+
+
+def unquote(text):
+    if len(text) == 0 or text[0] != '"' or text[-1] != '"':
+        return text
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _version(text) -> tuple | None:
+    """v1.7.0-225-gabcdef12 gives (1, 7, 0, 225). None if it is not an A1111 version."""
+    found = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?(-RC)?(?:-(\d+))?(?:-.*)?$", text or "")
+    if not found:
+        return None
+    major, minor, patch, candidate, commits = found.groups()
+    return int(major), int(minor), int(patch or 0), -1 if candidate else int(commits or 0)
+
+
+def _old_versions(values: dict):
+    """Turns on the behaviour of the A1111 version that wrote the text."""
+    version = _version(values.get("Version"))
+    if version is None:
+        return
+    if version < (1, 6, 0, 0) and "[" in values.get("Prompt", ""):
+        values["Old prompt editing timelines"] = True
+    if version < (1, 6, 0, 0) and values.get("Sampler", "") in ("DDIM", "PLMS"):
+        values["Pad conds v0"] = True
+    if version < (1, 7, 0, 225):
+        values["Downcast alphas_cumprod"] = True
+    if version < (1, 8, 0, 0) and values.get("Refiner"):
+        values["Refiner switch by sampling steps"] = True
+
+
+def _old_hires_size(values: dict):
+    width, height = values.get("First pass size-1"), values.get("First pass size-2")
+    if width is None or height is None:
+        return
+    width, height = int(width), int(height)
+    full_width, full_height = int(values.get("Size-1", 512)), int(values.get("Size-2", 512))
+    if width == 0 or height == 0:
+        scale = math.sqrt(512 * 512 / (full_width * full_height))
+        width, height = (math.ceil(scale * x / 64) * 64 for x in (full_width, full_height))
+    values["Size-1"], values["Size-2"] = width, height
+    values["Hires resize-1"], values["Hires resize-2"] = full_width, full_height
+
+
+def parse_infotext(text: str) -> dict:
+    """A1111's names. A size becomes two entries, Size-1 and Size-2. Values stay text."""
+    prompt, negative_prompt, in_negative = "", "", False
+    *lines, last = text.strip().split("\n")
+    if len(PARAM.findall(last)) < 3:
+        lines.append(last)
+        last = ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("Negative prompt:"):
+            in_negative = True
+            line = line[16:].strip()
+        if in_negative:
+            negative_prompt += ("" if negative_prompt == "" else "\n") + line
+        else:
+            prompt += ("" if prompt == "" else "\n") + line
+
+    result = {}
+    for key, value in PARAM.findall(last):
+        if not value:
+            continue
+        if value[0] == '"' and value[-1] == '"':
+            value = unquote(value)
+        size = IMAGE_SIZE.match(value) if isinstance(value, str) else None
+        if size:
+            result[f"{key}-1"], result[f"{key}-2"] = size[1], size[2]
+        else:
+            result[key] = value
+
+    result["Prompt"], result["Negative prompt"] = prompt, negative_prompt
+    if result.get("Hypernet") is not None:
+        result["Prompt"] += f"<hypernet:{result['Hypernet']}:{result.get('Hypernet strength', '1.0')}>"
+    if "Hires resize-1" not in result:
+        result["Hires resize-1"] = result["Hires resize-2"] = 0
+    for key, value in DEFAULTS.items():
+        result.setdefault(key, value)
+    _old_hires_size(result)
+    for key, value in LATER_DEFAULTS.items():
+        result.setdefault(key, value)
+    if result["FP8 weight"] != "Disable":
+        result.setdefault("Cache FP16 weight for LoRA", False)
+
+    weights = parser.parse_prompt_attention(prompt) + parser.parse_prompt_attention(negative_prompt)
+    if any(weight != 1.0 and part != "BREAK" for part, weight in weights):
+        result.setdefault("Emphasis", "Original")
+    result.setdefault("Refiner switch by sampling steps", False)
+    _old_versions(result)
+    return result
+
+
+USER_COMMENT, EXIF_IFD = 0x9286, 0x8769
+
+
+def _read_user_comment(data) -> str:
+    if not isinstance(data, bytes):
+        return str(data or "")
+    if data.startswith(b"UNICODE\0"):
+        return data[8:].decode("utf_16_be", errors="ignore")
+    if data.startswith(b"ASCII\0\0\0"):
+        return data[8:].decode("ascii", errors="ignore")
+    return data.decode("utf8", errors="ignore")
+
+
+def exif_with(infotext: str):
+    """For JPEG and WebP, where A1111 stores the text in the EXIF user comment."""
+    from PIL import Image
+
+    exif = Image.Exif()
+    exif.get_ifd(EXIF_IFD)[USER_COMMENT] = b"UNICODE\0" + infotext.encode("utf_16_be")
+    return exif
+
+
+def read_infotext(image) -> tuple[str | None, dict]:
+    """Returns (generation text, other entries)."""
+    items = dict(image.info or {})
+    text = items.pop("parameters", None)
+    if "exif" in items:
+        comment = _read_user_comment(image.getexif().get_ifd(EXIF_IFD).get(USER_COMMENT, b""))
+        text = comment or text
+    elif "comment" in items:
+        text = items["comment"].decode("utf8", errors="ignore") if isinstance(items["comment"], bytes) else items["comment"]
+    items = {key: value for key, value in items.items() if key not in IGNORED_IMAGE_INFO}
+
+    if items.get("Software") == "NovelAI":
+        try:
+            info = json.loads(items["Comment"])
+            names = {name: s.label for s in SAMPLERS for name in (*s.aliases, s.label.lower())}
+            text = (f"{items['Description']}\nNegative prompt: {info['uc']}\nSteps: {info['steps']}, "
+                    f"Sampler: {names.get(info['sampler'], 'Euler a')}, CFG scale: {info['scale']}, Seed: {info['seed']}, "
+                    f"Size: {image.width}x{image.height}, Clip skip: 2, ENSD: 31337")
+        except (KeyError, ValueError):
+            pass
+    return text, items

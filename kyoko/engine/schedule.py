@@ -171,6 +171,7 @@ class Scheduler:
     function: Callable | None
     default_rho: float = -1
     needs_model: bool = False
+    aliases: tuple[str, ...] = ()
 
 
 SCHEDULERS = [
@@ -179,7 +180,7 @@ SCHEDULERS = [
     Scheduler("karras", "Karras", karras, default_rho=7.0),
     Scheduler("exponential", "Exponential", exponential),
     Scheduler("polyexponential", "Polyexponential", polyexponential, default_rho=1.0),
-    Scheduler("sgm_uniform", "SGM Uniform", sgm_uniform, needs_model=True),
+    Scheduler("sgm_uniform", "SGM Uniform", sgm_uniform, needs_model=True, aliases=("SGMUniform",)),
     Scheduler("kl_optimal", "KL Optimal", kl_optimal),
     Scheduler("align_your_steps", "Align Your Steps", align_your_steps),
     Scheduler("simple", "Simple", simple, needs_model=True),
@@ -199,6 +200,7 @@ class SamplerInfo:
     label: str
     function: str
     options: dict = field(default_factory=dict)
+    aliases: tuple[str, ...] = ()
 
     def total_steps(self, steps: int) -> int:
         """UNet calls. Prompt schedules are built for this count, not for `steps`."""
@@ -206,16 +208,39 @@ class SamplerInfo:
 
 
 SAMPLERS = [
-    SamplerInfo("DPM++ 2M", "sample_dpmpp_2m", {"scheduler": "karras"}),
-    SamplerInfo("DPM++ SDE", "sample_dpmpp_sde", {"scheduler": "karras", "second_order": True, "brownian_noise": True}),
-    SamplerInfo("DPM++ 2M SDE", "sample_dpmpp_2m_sde", {"scheduler": "exponential", "brownian_noise": True}),
-    SamplerInfo("DPM++ 2M SDE Heun", "sample_dpmpp_2m_sde", {"scheduler": "exponential", "brownian_noise": True, "solver_type": "heun"}),
-    SamplerInfo("DPM++ 2S a", "sample_dpmpp_2s_ancestral", {"scheduler": "karras", "uses_ensd": True, "second_order": True}),
-    SamplerInfo("DPM++ 3M SDE", "sample_dpmpp_3m_sde", {"scheduler": "exponential", "discard_next_to_last_sigma": True, "brownian_noise": True}),
-    SamplerInfo("Euler a", "sample_euler_ancestral", {"uses_ensd": True}),
-    SamplerInfo("Euler", "sample_euler", {}),
+    SamplerInfo("DPM++ 2M", "sample_dpmpp_2m", {"scheduler": "karras"}, ("k_dpmpp_2m",)),
+    SamplerInfo("DPM++ SDE", "sample_dpmpp_sde", {"scheduler": "karras", "second_order": True, "brownian_noise": True}, ("k_dpmpp_sde",)),
+    SamplerInfo("DPM++ 2M SDE", "sample_dpmpp_2m_sde", {"scheduler": "exponential", "brownian_noise": True}, ("k_dpmpp_2m_sde",)),
+    SamplerInfo("DPM++ 2M SDE Heun", "sample_dpmpp_2m_sde", {"scheduler": "exponential", "brownian_noise": True, "solver_type": "heun"}, ("k_dpmpp_2m_sde_heun",)),
+    SamplerInfo("DPM++ 2S a", "sample_dpmpp_2s_ancestral", {"scheduler": "karras", "uses_ensd": True, "second_order": True}, ("k_dpmpp_2s_a",)),
+    SamplerInfo("DPM++ 3M SDE", "sample_dpmpp_3m_sde", {"scheduler": "exponential", "discard_next_to_last_sigma": True, "brownian_noise": True}, ("k_dpmpp_3m_sde",)),
+    SamplerInfo("Euler a", "sample_euler_ancestral", {"uses_ensd": True}, ("k_euler_a", "k_euler_ancestral")),
+    SamplerInfo("Euler", "sample_euler", {}, ("k_euler",)),
 ]
 SAMPLERS_MAP = {s.label: s for s in SAMPLERS}
+
+
+# In A1111, not ported
+OTHER_SAMPLERS = ("LMS", "Heun", "DPM2", "DPM2 a", "DPM fast", "DPM adaptive", "Restart", "DDIM", "DDIM CFG++", "PLMS", "UniPC", "LCM")
+
+
+def resolve_sampler(sampler_name: str | None, scheduler_name: str | None, convert_automatic=True) -> tuple[str, str]:
+    """Accepts old names such as "DPM++ 2M Karras". An unknown name gives the first sampler, as in A1111.
+    A sampler that only A1111 has is returned as it is, so that the caller can refuse it."""
+    scheduler = SCHEDULERS_MAP.get(scheduler_name, SCHEDULERS[0])
+    name = sampler_name or SAMPLERS[0].label
+    for candidate in SCHEDULERS:
+        for option in (candidate.label, candidate.name, *candidate.aliases):
+            if name.endswith(" " + option):
+                scheduler = candidate
+                name = name[:-(len(option) + 1)]
+                break
+    if name in OTHER_SAMPLERS:
+        return name, scheduler.label
+    sampler = SAMPLERS_MAP.get(name, SAMPLERS[0])
+    if convert_automatic and sampler.options.get("scheduler") == scheduler.name:
+        scheduler = SCHEDULERS[0]
+    return sampler.label, scheduler.label
 
 
 def get_sigmas(model: DiscreteSchedule, sampler: SamplerInfo, scheduler_name: str, steps: int,

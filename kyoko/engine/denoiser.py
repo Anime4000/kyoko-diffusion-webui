@@ -80,6 +80,7 @@ class CFGDenoiser:
         self.total_steps = total_steps
         self.empty_prompt = empty_prompt
         self.step = 0
+        self.last_cond = None  # denoised without guidance: A1111 shows it as the preview and returns it on interrupt
         self.infotext: dict[str, object] = {}
 
     def _skip_uncond(self, sigma) -> bool:
@@ -150,9 +151,10 @@ class CFGDenoiser:
                 self.model(x, sigma, uncond),
             ])
 
+        self.last_cond = out[[conds[0][0] for conds in conds_list]]
         if skip_uncond:
             # the first cond of each image takes the place of uncond
-            out_uncond = out[[conds[0][0] for conds in conds_list]]
+            out_uncond = self.last_cond
             scale = 1.0
         else:
             out_uncond = out[count:]

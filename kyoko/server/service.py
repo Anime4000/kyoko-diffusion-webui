@@ -1,0 +1,243 @@
+"""Turns requests into runs of the pipeline. One run at a time.
+
+Ported from AUTOMATIC1111/stable-diffusion-webui modules/api/api.py, processing.py (AGPL-3.0).
+"""
+
+from __future__ import annotations
+
+import datetime
+import gc
+import io
+import json
+import logging
+import threading
+from pathlib import Path
+
+import torch
+
+from kyoko.cli import next_number
+from kyoko.config import GenerationConfig
+from kyoko.engine.infotext import VERSION, parse_infotext
+from kyoko.engine.lora import LoraLibrary
+from kyoko.engine.pipeline import Pipeline, check_config
+from kyoko.engine.schedule import SAMPLERS_MAP, resolve_sampler
+from kyoko.server.checkpoints import CheckpointInfo, CheckpointList
+from kyoko.server.images import FORMATS, image_grid, write_image
+from kyoko.server.models import Txt2ImgRequest
+from kyoko.server.options import DEFAULTS, FROM_INFOTEXT, Options, cast
+from kyoko.server.state import State
+
+log = logging.getLogger("kyoko")
+
+
+class RequestError(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+# request field -> entry of the PNG text
+FIELDS_FROM_INFOTEXT = {
+    "prompt": "Prompt", "negative_prompt": "Negative prompt", "cfg_scale": "CFG scale", "width": "Size-1", "height": "Size-2",
+    "batch_size": "Batch size", "denoising_strength": "Denoising strength", "steps": "Steps", "seed": "Seed",
+    "subseed": "Variation seed", "subseed_strength": "Variation seed strength",
+    # A1111 has these two the wrong way round
+    "seed_resize_from_h": "Seed resize from-1", "seed_resize_from_w": "Seed resize from-2",
+    "refiner_checkpoint": "Refiner", "refiner_switch_at": "Refiner switch at",
+}
+
+
+def apply_infotext(request: Txt2ImgRequest, options: Options):
+    """Fills the fields the request does not set."""
+    if not request.infotext:
+        return
+    values = parse_infotext(request.infotext)
+    found = {field: values[label] for field, label in FIELDS_FROM_INFOTEXT.items() if values.get(label) is not None}
+    found["sampler_name"], found["scheduler"] = resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
+    found["enable_hr"] = "Denoising strength" in values and any(
+        label in values for label in ("Hires upscale", "Hires upscaler", "Hires resize-1"))
+    found = Txt2ImgRequest(**{k: v for k, v in found.items() if k not in request.model_fields_set})
+    for name in found.model_fields_set:
+        setattr(request, name, getattr(found, name))
+
+    overrides = dict(request.override_settings or {})
+    for label, name in FROM_INFOTEXT.items():
+        if values.get(label) is not None:
+            value = cast(name, values[label])
+            if value != options.data.get(name):
+                overrides.setdefault(name, value)
+    request.override_settings = overrides
+
+
+def check_supported(request: Txt2ImgRequest):
+    if request.enable_hr:
+        raise RequestError(501, "Hires fix is not implemented yet")
+    for name in ("restore_faces", "tiling"):
+        if getattr(request, name):
+            raise RequestError(501, f"{name} is not implemented")
+    if request.refiner_checkpoint not in (None, "", "None", "none"):
+        raise RequestError(501, "The refiner is not implemented")
+    if request.script_name:
+        raise RequestError(422, f"Script '{request.script_name}' not found")
+    for name in request.alwayson_scripts or {}:
+        raise RequestError(422, f"always on script {name} not found")
+
+
+def make_config(request: Txt2ImgRequest) -> GenerationConfig:
+    # null means the default
+    r = {name: Txt2ImgRequest.model_fields[name].default if value is None else value for name, value in dict(request).items()}
+    sampler, scheduler = resolve_sampler(r["sampler_name"] or r["sampler_index"], r["scheduler"])
+    if sampler not in SAMPLERS_MAP:
+        raise RequestError(400, f"Sampler not found: {sampler} is not implemented")
+    chosen = r["scheduler"] or (scheduler if scheduler != "Automatic" else None)
+    sampler, scheduler = resolve_sampler(sampler, chosen, convert_automatic=False)
+    names = ("prompt", "negative_prompt", "width", "height", "steps", "cfg_scale", "seed", "subseed", "subseed_strength",
+             "seed_resize_from_w", "seed_resize_from_h", "batch_size", "n_iter")
+    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, **{name: r[name] for name in names})
+
+
+def make_settings(request: Txt2ImgRequest, options: Options):
+    changes = {}
+    if request.eta is not None:
+        changes["eta_ancestral"] = request.eta
+    if request.s_min_uncond is not None:
+        changes["s_min_uncond"] = request.s_min_uncond
+    for name in ("s_churn", "s_tmin", "s_tmax", "s_noise"):
+        # in A1111 an option that is not the default wins over the request
+        value = getattr(request, name)
+        if value is not None and options[name] == DEFAULTS[name]:
+            changes[name] = 0.0 if value == float("inf") else value
+    return options.engine_settings(**changes)
+
+
+class Service:
+    def __init__(self, checkpoints: CheckpointList, loras: LoraLibrary | None, options: Options, out: str | Path,
+                 embeddings: str | Path | None = None, device="cuda"):
+        self.checkpoints = checkpoints
+        self.loras = loras
+        self.options = options
+        self.out = Path(out)
+        self.embeddings = embeddings
+        self.device = device
+        self.state = State()
+        self.lock = threading.Lock()  # for the pipeline
+        self.options_lock = threading.Lock()
+        self.pipeline: Pipeline | None = None
+        self.loaded: Path | None = None
+
+    # --- checkpoint -------------------------------------------------------------------------------
+
+    def selected_checkpoint(self, options: Options) -> CheckpointInfo:
+        found = self.checkpoints.closest(options["sd_model_checkpoint"]) or next(iter(self.checkpoints.items), None)
+        if found is None:
+            raise RequestError(500, "No SDXL checkpoint found")
+        return found
+
+    def load(self, info: CheckpointInfo) -> Pipeline:
+        """The lock must be held."""
+        if self.pipeline is None or self.loaded != info.path:
+            self.pipeline = self.loaded = None
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            log.info("Loading %s", info.name)
+            self.pipeline = Pipeline.load(info.path, self.device, self.checkpoints.hash_cache, loras=self.loras, embeddings=self.embeddings)
+            self.loaded = info.path
+            self.checkpoints.update_hashes()
+        return self.pipeline
+
+    def load_selected(self):
+        """At the start. The option then names the loaded checkpoint, as in A1111."""
+        info = self.selected_checkpoint(self.options)
+        with self.lock:
+            self.load(info)
+        self.options.data["sd_model_checkpoint"] = self.checkpoints.title_of(info.path)
+
+    def set_options(self, values: dict):
+        name = values.get("sd_model_checkpoint")
+        if name is not None and self.checkpoints.find(name) is None:
+            raise RuntimeError(f"model {name!r} not found")
+        if name is not None:
+            info = self.checkpoints.find(name)
+            with self.lock:
+                self.load(info)
+            values = {**values, "sd_model_checkpoint": self.checkpoints.title_of(info.path)}
+        with self.options_lock:  # a running generation has its own copy
+            self.options.update(values)
+            self.options.save()
+
+    # --- txt2img ----------------------------------------------------------------------------------
+
+    def txt2img(self, request: Txt2ImgRequest):
+        """Returns (images, info as JSON text, options of this run)."""
+        apply_infotext(request, self.options)
+        check_supported(request)
+        config = make_config(request)
+        check_config(config)
+
+        with self.lock:
+            options = self.options.copy()
+            overrides = dict(request.override_settings or {})
+            if self.checkpoints.find(overrides.get("sd_model_checkpoint")) is None:
+                overrides.pop("sd_model_checkpoint", None)  # as A1111: an unknown name is ignored
+            options.update(overrides)
+            if request.override_settings_restore_afterwards is False:
+                with self.options_lock:
+                    self.options.update(overrides)
+            settings = make_settings(request, options)
+
+            self.state.begin("scripts_txt2img", config.n_iter, config.steps)
+            try:
+                if options["samples_format"].lower() not in FORMATS:
+                    raise RequestError(500, "Invalid image format")
+                pipeline = self.load(self.selected_checkpoint(options))
+                result = pipeline.txt2img(config, settings, self.state, use_loras=not request.disable_extra_networks)
+                timestamp = self.state.job_timestamp
+            finally:
+                self.state.end()
+
+            warnings = result.warnings + options.unsupported()
+            if request.styles:
+                warnings.append("styles are not implemented")
+            for warning in warnings:
+                log.warning(warning)
+
+            images, infotexts, first = list(result.images), list(result.infotexts), 0
+            save = bool(request.save_images)
+            if save and options["samples_save"]:
+                self._save("txt2img-images", result.images, result.seeds, options)
+            if save and (options["return_grid"] or options["grid_save"]) and (len(images) > 1 or images and not options["grid_only_if_multiple"]):
+                grid = image_grid(images, config.batch_size, options)
+                grid.info["parameters"] = infotexts[0]
+                if options["grid_save"]:
+                    self._save("txt2img-grids", [grid], ["grid"], options)
+                if options["return_grid"]:
+                    images.insert(0, grid)
+                    infotexts.insert(0, infotexts[0])
+                    first = 1
+
+        info = {
+            "prompt": config.prompt, "all_prompts": [config.prompt] * config.batch_size * config.n_iter,
+            "negative_prompt": config.negative_prompt,
+            "all_negative_prompts": [config.negative_prompt] * config.batch_size * config.n_iter,
+            "seed": result.seeds[0], "all_seeds": result.seeds, "subseed": result.subseeds[0], "all_subseeds": result.subseeds,
+            "subseed_strength": config.subseed_strength, "width": config.width, "height": config.height,
+            "sampler_name": config.sampler_name, "cfg_scale": config.cfg_scale, "steps": config.steps,
+            "batch_size": config.batch_size, "restore_faces": False, "face_restoration_model": None,
+            "sd_model_name": pipeline.model.path.stem, "sd_model_hash": pipeline.model_hash, "sd_vae_name": None, "sd_vae_hash": None,
+            "seed_resize_from_w": config.seed_resize_from_w, "seed_resize_from_h": config.seed_resize_from_h,
+            "denoising_strength": request.denoising_strength, "extra_generation_params": result.extra, "index_of_first_image": first,
+            "infotexts": infotexts, "styles": request.styles or [], "job_timestamp": timestamp,
+            "clip_skip": settings.CLIP_stop_at_last_layers, "is_using_inpainting_conditioning": False, "version": VERSION,
+            "warnings": warnings,  # not in A1111
+        }
+        return images, json.dumps(info), options
+
+    def _save(self, kind: str, images, names, options):
+        folder = self.out / kind / datetime.date.today().isoformat()
+        folder.mkdir(parents=True, exist_ok=True)
+        number = next_number(folder)
+        for i, (image, name) in enumerate(zip(images, names)):
+            data = io.BytesIO()
+            write_image(image, data, options)  # first: it refuses an unknown format
+            (folder / f"{number + i:05}-{name}.{options['samples_format'].lower()}").write_bytes(data.getvalue())

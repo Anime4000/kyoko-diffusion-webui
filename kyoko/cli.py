@@ -34,7 +34,8 @@ def parse_settings(items: list[str]) -> dict:
 
 
 def next_number(folder: Path) -> int:
-    numbers = [int(m[1]) for path in folder.glob("*.png") if (m := re.match(r"(\d+)-", path.name))]
+    """Counts files of every type: 00007-123.png and 00007-123.jpg are the same number."""
+    numbers = [int(m[1]) for path in folder.iterdir() if (m := re.match(r"(\d+)-", path.name))]
     return max(numbers, default=-1) + 1
 
 

@@ -12,3 +12,5 @@ open_clip_torch==2.32.0
 torchsde==0.2.6
 pillow
 tqdm
+fastapi==0.169.1
+uvicorn==0.58.0

@@ -38,7 +38,7 @@ Work top to bottom. A task is done when its check passes.
 
 ## Step 2: API
 
-- [ ] **2.1** FastAPI server, bound to `127.0.0.1` by default: `/sdapi/v1/txt2img`, `progress`, `interrupt`, `sd-models`, `samplers`, `schedulers`, `loras`, `png-info`, `options`.
+- [x] **2.1** FastAPI server, bound to `127.0.0.1` by default: `/sdapi/v1/txt2img`, `progress`, `interrupt`, `sd-models`, `samplers`, `schedulers`, `loras`, `png-info`, `options`.
   Check: a request written for A1111 works unchanged.
 
 ## Step 3: UI

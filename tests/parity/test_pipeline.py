@@ -1,6 +1,7 @@
 """PNG text against A1111's writer and reader, and the pipeline on small models."""
 
 import json
+import math
 import re
 import sys
 import types
@@ -44,6 +45,8 @@ def reader(ref):
     versions.backcompat = ref.function("modules/infotext_versions.py", "backcompat", shared=scope["shared"], **vars(versions))
     scope["infotext_versions"] = versions
     file = "modules/infotext_utils.py"
+    scope["processing"] = types.SimpleNamespace(old_hires_fix_first_pass_dimensions=ref.function(
+        "modules/processing.py", "old_hires_fix_first_pass_dimensions", math=math))
     for name in ("unquote", "quote", "restore_old_hires_fix_params"):
         scope[name] = ref.function(file, name, **scope)
     parse = ref.function(file, "parse_generation_parameters", **scope)
@@ -209,7 +212,7 @@ def test_vae_retries_in_float32(small, monkeypatch):
 
 
 def test_config_errors():
-    for values, message in [({"sampler_name": "x"}, "sampler"), ({"scheduler": "x"}, "scheduler"), ({"width": 1001}, "multiple of 8"),
+    for values, message in [({"sampler_name": "x"}, "sampler"), ({"scheduler": "x"}, "scheduler"), ({"width": 8}, "at least 64"),
                             ({"steps": 0}, "steps")]:
         with pytest.raises(GenerationError, match=message):
             pipeline.check_config(GenerationConfig(**values))

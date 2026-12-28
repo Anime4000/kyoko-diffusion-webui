@@ -40,6 +40,8 @@ class Result:
     images: list[Image.Image] = field(default_factory=list)
     infotexts: list[str] = field(default_factory=list)
     seeds: list[int] = field(default_factory=list)
+    subseeds: list[int] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)  # entries of the PNG text that are not in the request
     warnings: list[str] = field(default_factory=list)
 
 
@@ -52,6 +54,23 @@ def tf32():
         yield
     finally:
         torch.backends.cuda.matmul.allow_tf32 = before
+
+
+class Monitor:
+    """Follows a run and can stop it. Called from the thread that generates."""
+
+    def interrupted(self) -> bool:
+        return False
+
+    def step(self, i: int, preview: torch.Tensor):
+        """preview: denoised latents without guidance."""
+
+    def batch_done(self):
+        pass
+
+
+class _Interrupted(Exception):
+    pass
 
 
 def _nothing(name, value):
@@ -72,8 +91,8 @@ def check_config(config: GenerationConfig):
         raise GenerationError(f"Unknown scheduler {config.scheduler!r}. Available: {', '.join(labels)}")
     for name in ("width", "height"):
         value = getattr(config, name)
-        if value < 64 or value % 8:
-            raise GenerationError(f"{name} is {value}. It must be a multiple of 8 and at least 64.")
+        if value < 64:  # the image size is rounded down to a multiple of 8, as in A1111
+            raise GenerationError(f"{name} is {value}. It must be at least 64.")
     for name in ("steps", "batch_size", "n_iter"):
         if getattr(config, name) < 1:
             raise GenerationError(f"{name} must be at least 1.")
@@ -197,26 +216,28 @@ class Pipeline:
 
     @torch.no_grad()
     def txt2img(self, config: GenerationConfig, settings: EngineSettings = EngineSettings(),
-                on_step: Callable | None = None, record: Callable = _nothing) -> Result:
-        """on_step(i, x, denoised) runs once per step. record(name, value) gets every stage of every batch."""
+                monitor: Monitor = Monitor(), record: Callable = _nothing, use_loras: bool = True) -> Result:
+        """record(name, value) gets every stage of every batch. After an interrupt the result holds the
+        images finished so far and the last preview of the current batch. Its seeds are those of the whole
+        request. use_loras=False removes the LoRA tags from the prompt and does nothing else with them."""
         check_config(config)
         c, sampler = config, SAMPLERS_MAP[config.sampler_name]
         seed, subseed = (random.randrange(4294967294) if s == -1 else int(s) for s in (c.seed, c.subseed))
-        result = Result()
+        # with a variation, all images share the seed and differ in the variation seed
+        total = range(c.batch_size * c.n_iter)
+        result = Result(seeds=[seed + (i if c.subseed_strength == 0 else 0) for i in total], subseeds=[subseed + i for i in total])
 
         with tf32():
             empty_prompt = self._get_empty_prompt(settings)
             for n in range(c.n_iter):
-                numbers = range(n * c.batch_size, (n + 1) * c.batch_size)
-                # with a variation, all images share the seed and differ in the variation seed
-                seeds = [seed + (i if c.subseed_strength == 0 else 0) for i in numbers]
-                subseeds = [subseed + i for i in numbers]
-                rng = ImageRNG((4, c.height // 8, c.width // 8), seeds, settings, self.device, subseeds,
-                               c.subseed_strength, c.seed_resize_from_h, c.seed_resize_from_w)
+                if monitor.interrupted():
+                    break
+                batch = slice(n * c.batch_size, (n + 1) * c.batch_size)
+                seeds, subseeds = result.seeds[batch], result.subseeds[batch]
 
                 prompts, tags = lora.parse_prompts([c.prompt] * c.batch_size)
                 warnings = []
-                info = self._apply_loras(tags, warnings)
+                info = self._apply_loras(tags if use_loras else [], warnings)
                 result.warnings += [w for w in warnings if w not in result.warnings]
                 total_steps = sampler.total_steps(c.steps)
                 cond, uncond, encode_info = self._encode(prompts, [c.negative_prompt] * c.batch_size, c, settings, total_steps)
@@ -238,16 +259,29 @@ class Pipeline:
                 denoiser = CFGDenoiser(ModelDenoiser(unet, schedule, self.model.v_prediction), cond, uncond, c.cfg_scale,
                                        settings, total_steps, empty_prompt)
 
-                def step(i, x, denoised):
-                    record("step", {"i": i, "x": x, "denoised": denoised})
-                    if on_step:
-                        on_step(i, x, denoised)
+                last = None
 
-                latents = sample(denoiser, rng, sigmas, sampler, settings, step)
+                def guided(x, sigma):
+                    nonlocal last
+                    last = x if denoiser.last_cond is None else denoiser.last_cond
+                    if monitor.interrupted():
+                        raise _Interrupted
+                    return denoiser(x, sigma)
+
+                def step(i, x, denoised):
+                    monitor.step(i, denoiser.last_cond)
+
+                noise = ImageRNG((4, c.height // 8, c.width // 8), seeds, settings, self.device, subseeds,
+                                 c.subseed_strength, c.seed_resize_from_h, c.seed_resize_from_w)
+                try:
+                    latents = sample(guided, noise, sigmas, sampler, settings, step)
+                except _Interrupted:
+                    latents = last
                 record("latent", latents)
                 if torch.isnan(latents[0, 0, 0, 0]):
                     raise GenerationError("The UNet produced NaN.")
                 images = to_images(self.decode(latents))
+                monitor.batch_done()
                 record("images", images)
 
                 info = {**info, **encode_info, **model_params(settings, self.model.ztsnr),
@@ -259,5 +293,5 @@ class Pipeline:
                     image.info["parameters"] = text
                     result.images.append(image)
                     result.infotexts.append(text)
-                    result.seeds.append(seeds[i])
+                result.extra = info
         return result
