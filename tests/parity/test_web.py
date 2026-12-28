@@ -20,12 +20,14 @@ from PIL import Image
 
 from conftest import A1111
 from kyoko.config import EngineSettings
+from kyoko.engine import schedule
 from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
 from kyoko.prompt import chunks
 from kyoko.prompt.tokenizers import ClipLTokenizer
 from kyoko.server import web
-from test_pipeline import small  # noqa: F401
-from test_server import server  # noqa: F401
+from kyoko.server.options import Options
+from test_pipeline import reader, small  # noqa: F401
+from test_server import TEXTS, server  # noqa: F401
 
 STATIC = web.FOLDER
 
@@ -221,3 +223,55 @@ def test_settings_page_options():
     source = (STATIC / "settings.js").read_text(encoding="utf-8")
     names = re.findall(r'^        \["([\w.]+)", "', source, re.M)
     assert len(names) > 20 and set(names) <= set(DEFAULTS)
+
+
+# --- settings from an image -----------------------------------------------------------------------
+
+def paste_service(**changes):
+    chosen = Options()
+    chosen.update(changes)
+    return types.SimpleNamespace(options=chosen, checkpoints=types.SimpleNamespace(find=lambda name: types.SimpleNamespace(hash="0123456789")))
+
+
+@pytest.mark.parametrize("text", [t for t in TEXTS if "Seed" in t] + [
+    "a\nSteps: 20, Sampler: Euler a, Seed: 1, Variation seed: 5, Variation seed strength: 0.3, Seed resize from: 512x768",
+], ids=str)
+def test_paste(reader, text):  # noqa: F811
+    """The same field gets the same value as in A1111's txt2img page."""
+    values, labels = reader.parse(text), {}
+    for file in ("modules/ui.py", "modules/processing_scripts/seed.py", "modules/processing_scripts/sampler.py"):
+        source = (A1111 / file).read_text(encoding="utf-8")
+        for name, label in re.findall(r'PasteField\((?:toprow\.|self\.)?(\w+), "([^"]+)"', source[:source.find("img2img_paste_fields")]):
+            labels.setdefault(name, label)
+    found = web.paste(text, paste_service())
+    shown = {name for name in web.PAGE_FIELDS if name not in ("sampler_name", "scheduler")}
+    assert shown <= set(labels)
+    for name in shown:
+        value = values.get(labels[name])
+        assert (found["fields"].get(name) is None) == (value is None), name
+        if value is not None:
+            assert found["fields"][name] == (value if name.endswith("prompt") else float(value)), name
+    assert (found["fields"]["sampler_name"], found["fields"]["scheduler"]) == schedule.resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
+    assert found["extra"] == ("Variation seed" in values or "Seed resize from-1" in values)
+
+
+def test_paste_options_and_warnings():
+    text = "(a:1.1)\nSteps: 20, Sampler: Euler, Seed: 1, Clip skip: 2, Model hash: {}, Model: other, Refiner: x [1], Tiling: True"
+    found = web.paste(text.format("ffffffffff"), paste_service())
+    # no RNG entry means GPU in A1111
+    assert found["overrides"] == [{"label": "Clip skip", "name": "CLIP_stop_at_last_layers", "value": 2}, {"label": "RNG", "name": "randn_source", "value": "GPU"}]
+    assert found["warnings"][0] == "The image was made with another checkpoint: other [ffffffffff]"
+    assert {w.split(" is not")[0] for w in found["warnings"][1:]} == {"Refiner", "Tiling"}
+    found = web.paste(text.format("0123456789"), paste_service(CLIP_stop_at_last_layers=2, randn_source="GPU"))
+    assert found["overrides"] == [] and len(found["warnings"]) == 2
+
+
+def test_paste_over_http(server):  # noqa: F811
+    assert server.call("/kyoko/paste", {"text": "only a prompt"})[0] == 422
+    assert server.call("/kyoko/paste", {"text": ""})[0] == 404
+    request = {"prompt": "a cat", "steps": 2, "width": 64, "height": 64, "seed": 9, "save_images": True}
+    answer = server.call("txt2img", request)[1]
+    fields = server.call("/kyoko/paste", {"text": " "})[1]["fields"]  # the last generation
+    assert {k: fields[k] for k in ("prompt", "steps", "width", "seed")} == {"prompt": "a cat", "steps": 2, "width": 64, "seed": 9}
+    info = server.call("png-info", {"image": answer["images"][0]})[1]["info"]
+    assert server.call("/kyoko/paste", {"text": info})[1]["fields"] == fields

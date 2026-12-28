@@ -114,6 +114,20 @@ button:disabled { cursor: default; opacity: .55; }
 #options .option + .option { margin-top: 12px; }
 #options small { display: block; color: var(--quiet); margin-top: 3px; }
 
+.image-field { position: relative; }
+.image-pick { display: grid; place-items: center; width: 100%; height: 420px; padding: 8px; overflow: hidden; background: var(--panel); border: 2px dashed var(--line); color: var(--quiet); }
+.image-pick:hover, .over .image-pick { background: var(--panel); border-color: var(--accent); }
+.image-pick img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.image-clear { position: absolute; top: 10px; right: 10px; }
+#pnginfo_columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+#pnginfo { display: grid; gap: 12px; }
+#pnginfo_message { color: var(--quiet); }
+#pnginfo_entries { display: grid; gap: 10px; }
+#pnginfo_entries h2 { font-size: 14px; margin: 0 0 4px; }
+#pnginfo_entries p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#overrides { display: flex; flex-wrap: wrap; gap: 6px; }
+#overrides button { padding: 3px 10px; }
+
 html:has(#viewer[open]) { overflow: hidden; }
 #viewer { width: 100%; height: 100%; overflow: hidden; max-width: none; max-height: none; border: 0; padding: 0; background: rgb(12 12 14 / .94); }
 #viewer img { width: 100%; height: 100%; object-fit: contain; }
@@ -123,7 +137,7 @@ html:has(#viewer[open]) { overflow: hidden; }
 #viewer_next { right: 12px; top: 50%; }
 
 @media (max-width: 900px) {
-  #page_generation { grid-template-columns: minmax(0, 1fr); }
+  #page_generation, #pnginfo_columns { grid-template-columns: minmax(0, 1fr); }
   #toprow { flex-direction: column; }
   #generate, #interrupt { min-height: 48px; }
   .three { grid-template-columns: 1fr 1fr; }

@@ -1,3 +1,4 @@
+import {imageFile, readImage, setupImageField} from "./images.js";
 import {editAttention, hasNetwork, toggleNetwork} from "./prompt.js";
 import {buildSettings, readSettings, showSettings} from "./settings.js";
 import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "./suggest.js";
@@ -90,7 +91,7 @@ const readForm = () => Object.fromEntries(FIELDS.map(id => [id, NUMBERS.includes
 
 function store() {
     try {
-        localStorage.setItem(STORED, JSON.stringify({...readForm(), seed_extra: $("seed_extra").checked}));
+        localStorage.setItem(STORED, JSON.stringify({...readForm(), seed_extra: $("seed_extra").checked, overrides}));
     } catch { /* storage is full or off */ }
 }
 
@@ -104,8 +105,14 @@ function restore() {
         if ($(id).tagName == "SELECT" && ![...$(id).options].some(x => x.value == values[id])) continue;
         setValue(id, values[id]);
     }
-    $("seed_extra").checked = Boolean(values.seed_extra);
-    $("seed_extras").hidden = !$("seed_extra").checked;
+    setExtra(Boolean(values.seed_extra));
+    overrides = values.overrides ?? [];
+    showOverrides();
+}
+
+function setExtra(value) {
+    $("seed_extra").checked = value;
+    $("seed_extras").hidden = !value;
 }
 
 function makeRequest() {
@@ -115,11 +122,86 @@ function makeRequest() {
         wrong.reportValidity();
         return null;
     }
-    const request = {...readForm(), save_images: true};
+    const request = {...readForm(), save_images: true, override_settings: Object.fromEntries(overrides.map(x => [x.name, x.value]))};
     if (!$("seed_extra").checked) {
         for (const id of ["subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]) delete request[id];
     }
     return request;
+}
+
+// --- settings from an image ------------------------------------------------------------------------
+
+let overrides = []; // [{label, name, value}]: options for this page only, as in A1111
+
+function showOverrides() {
+    $("override_box").hidden = !overrides.length;
+    $("overrides").replaceChildren(...overrides.map(item => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `${item.label}: ${item.value} ✕`;
+        button.title = "Remove";
+        button.addEventListener("click", () => {
+            overrides = overrides.filter(x => x != item);
+            showOverrides();
+            store();
+        });
+        return button;
+    }));
+}
+
+/** Fills the page from the text of an image. An empty text means the last generation. */
+async function pasteText(text) {
+    const {fields, extra, overrides: found, warnings} = await api("kyoko/paste", {text});
+    for (const [id, value] of Object.entries(fields)) {
+        const isChoice = $(id).tagName == "SELECT";
+        if (isChoice && ![...$(id).options].some(x => x.value == value)) warnings.push(`${id == "scheduler" ? "Schedule type" : "Sampler"} ${value} is not available`);
+        else setValue(id, value);
+    }
+    setExtra(extra);
+    overrides = found;
+    showOverrides();
+    store();
+    showMessage(warnings.join("\n"), true);
+}
+
+/** Dropping an image on a prompt field puts its text there. The ↙️ button then reads it. */
+function setupPromptDrop(area) {
+    area.addEventListener("dragover", event => event.dataTransfer.types.includes("Files") && event.preventDefault());
+    area.addEventListener("drop", attempt(async event => {
+        const file = imageFile(event.dataTransfer);
+        if (!file) return;
+        event.preventDefault();
+        const {info} = await api("sdapi/v1/png-info", {image: await readImage(file)});
+        if (info) setValue("prompt", info);
+        else showMessage("Nothing found in the image.", true);
+    }));
+}
+
+let pngText = "";
+
+async function showPngInfo(data) {
+    pngText = "";
+    $("send_txt2img").disabled = true;
+    $("pnginfo_entries").replaceChildren();
+    $("pnginfo_message").textContent = "";
+    if (!data) return;
+    try {
+        const {info, items} = await api("sdapi/v1/png-info", {image: data});
+        pngText = info;
+        const entries = Object.entries({...info && {parameters: info}, ...items});
+        $("pnginfo_message").textContent = entries.length ? "" : "Nothing found in the image.";
+        $("pnginfo_entries").replaceChildren(...entries.map(([name, value]) => {
+            const entry = document.createElement("div"), title = document.createElement("h2"), content = document.createElement("p");
+            entry.className = "panel";
+            title.textContent = name;
+            content.textContent = typeof value == "string" ? value : JSON.stringify(value);
+            entry.append(title, content);
+            return entry;
+        }));
+        $("send_txt2img").disabled = !info;
+    } catch (error) {
+        $("pnginfo_message").textContent = error.message;
+    }
 }
 
 // --- token counter ---------------------------------------------------------------------------------
@@ -383,7 +465,15 @@ function connect() {
             attempt(interrupt)();
         }
     });
+    setupImageField($("pnginfo_image"), showPngInfo);
+    $("send_txt2img").addEventListener("click", attempt(async () => {
+        $("tab_txt2img").click();
+        $("tab_generation").click();
+        await pasteText(pngText);
+    }));
+    $("paste").addEventListener("click", attempt(() => pasteText($("prompt").value)));
     for (const id of ["prompt", "negative_prompt"]) {
+        setupPromptDrop($(id));
         attachSuggestions($(id), id != "prompt");
         $(id).addEventListener("keydown", event => {
             if (!(event.ctrlKey || event.metaKey) || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
@@ -413,7 +503,7 @@ function connect() {
     $("reuse_seed").addEventListener("click", () => reuse("seed", "all_seeds"));
     $("reuse_subseed").addEventListener("click", () => reuse("subseed", "all_subseeds"));
     $("seed_extra").addEventListener("change", () => {
-        $("seed_extras").hidden = !$("seed_extra").checked;
+        setExtra($("seed_extra").checked);
         store();
     });
 

@@ -19,10 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from kyoko.config import EngineSettings
+from kyoko.engine.infotext import parse_infotext
 from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
 from kyoko.prompt import parser
 from kyoko.prompt.chunks import tokenize_line
-from kyoko.server.service import RequestError, Service
+from kyoko.server.service import RequestError, Service, fields_from_infotext, options_from_infotext
 
 log = logging.getLogger("kyoko")
 FOLDER = Path(__file__).parent / "static"
@@ -112,6 +113,48 @@ def completions(service: Service) -> dict:
             "wildcards": [[name, f"{name}.txt".lower()] for name in find_wildcards(service.wildcards)]}
 
 
+# --- settings from the text of an image -----------------------------------------------------------
+
+# request field -> type of the page's field
+PAGE_FIELDS = {
+    "prompt": str, "negative_prompt": str, "steps": int, "sampler_name": str, "scheduler": str, "cfg_scale": float, "width": int, "height": int,
+    "batch_size": int, "seed": int, "subseed": int, "subseed_strength": float, "seed_resize_from_w": int, "seed_resize_from_h": int,
+}
+NOT_SUPPORTED = {  # entries that change an image, and the value that does not
+    "VAE": None, "VAE Encoder": "Full", "VAE Decoder": "Full", "Token merging ratio": None, "Tiling": None, "Face restoration": None,
+    "Hypernet": None, "Refiner": None, "FP8 weight": "Disable", "Script": None, "ControlNet 0": None, "ADetailer model": None,
+}
+
+
+def paste(text: str, service: Service) -> dict:
+    """What the page fills in for the text of an image."""
+    values = parse_infotext(text)
+    values = {**values, "Seed resize from-1": values.get("Seed resize from-2"), "Seed resize from-2": values.get("Seed resize from-1")}
+    if "Steps" not in values:
+        raise RequestError(422, "No generation parameters found in the text")
+    fields = {}
+    for name, value in fields_from_infotext(values).items():
+        if name in PAGE_FIELDS:
+            try:
+                fields[name] = PAGE_FIELDS[name](float(value)) if PAGE_FIELDS[name] is int else PAGE_FIELDS[name](value)
+            except (TypeError, ValueError):
+                pass  # as A1111: the field keeps its value
+    # A1111 does not change the checkpoint either ("Disregard checkpoint information from pasted infotext")
+    overrides = [{"label": label, "name": name, "value": value} for label, name, value in options_from_infotext(values, service.options)
+                 if name != "sd_model_checkpoint"]
+
+    warnings = [f"{name} is not supported: {values[name]}" for name, harmless in NOT_SUPPORTED.items() if values.get(name) not in (None, harmless)]
+    current = service.checkpoints.find(service.options["sd_model_checkpoint"])
+    if values.get("Model hash") and current and current.hash and values["Model hash"] != current.hash:
+        warnings.insert(0, f"The image was made with another checkpoint: {values.get('Model', '')} [{values['Model hash']}]")
+    return {"fields": fields, "extra": values.get("Variation seed") is not None or values.get("Seed resize from-1") is not None,
+            "overrides": overrides, "warnings": warnings}
+
+
+class PasteRequest(BaseModel):
+    text: str = ""
+
+
 # --- token counter --------------------------------------------------------------------------------
 
 def count_tokens(text: str, steps: int, tokenizer, settings: EngineSettings, find_embedding, positive=True) -> tuple[int, int]:
@@ -170,6 +213,16 @@ def add_web(app: FastAPI, service: Service):
         if path is None:
             raise RequestError(404, "No such wildcard")
         return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
+
+    @app.post("/kyoko/paste")
+    def paste_text(request: PasteRequest):
+        text = request.text.strip()
+        if not text:
+            try:
+                text = (service.out / "params.txt").read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raise RequestError(404, "There is no last generation yet") from None
+        return paste(text, service)
 
     @app.post("/kyoko/token-count")
     def token_count(request: CountRequest):

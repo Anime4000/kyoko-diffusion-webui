@@ -12,8 +12,8 @@ Status: early development. txt2img works in the web UI, over an A1111-style HTTP
 | UNet, VAE, text encoders, samplers, LoRA | Done, each part matches A1111 |
 | Whole images compared with a running A1111 | Planned |
 | HTTP API: txt2img, progress, interrupt, options, lists, PNG info | Done |
-| Web UI: txt2img, LoRA cards, tag complete, settings | Done |
-| PNG Info page, Hires fix, img2img | Planned |
+| Web UI: txt2img, LoRA cards, tag complete, PNG Info, settings | Done |
+| Hires fix, img2img | Planned |
 
 ## Use
 
@@ -35,6 +35,12 @@ Options, hashes and saved images are in `outputs/`.
 
 LoRA cards show `name.png` or `name.preview.png` next to the file, and read `name.json` from A1111's card editor.
 LoRAs that say they are for another model are hidden.
+
+### Settings from an image
+
+PNG Info shows the text stored in an image. "Send to txt2img" fills in its settings. The ↙️ button does the same with a text in the prompt field,
+or with the last generation if the field is empty. Options that differ from the current ones appear under "Override settings".
+The checkpoint is not changed; a message says if the image was made with another one.
 
 ### Tag complete
 

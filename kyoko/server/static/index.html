@@ -18,6 +18,7 @@
 
 <div class="tabs" role="tablist" aria-label="Pages">
   <button role="tab" id="tab_txt2img" aria-controls="page_txt2img">txt2img</button>
+  <button role="tab" id="tab_pnginfo" aria-controls="page_pnginfo">PNG Info</button>
   <button role="tab" id="tab_settings" aria-controls="page_settings">Settings</button>
 </div>
 
@@ -37,6 +38,7 @@
       <button id="generate" class="primary">Generate</button>
       <button id="interrupt" class="stop" hidden>Interrupt</button>
       <div class="row tools">
+        <button class="tool" id="paste" title="Read generation parameters from prompt or last generation if prompt is empty into user interface." aria-label="Read parameters from the prompt or the last generation">↙️</button>
         <button class="tool" id="clear_prompt" title="Clear prompt" aria-label="Clear prompt">🗑️</button>
       </div>
     </div>
@@ -94,6 +96,10 @@
           </div>
         </div>
       </div>
+      <div class="panel" id="override_box" hidden>
+        <span class="field">Override settings</span>
+        <div id="overrides"></div>
+      </div>
     </form>
 
     <section id="results" aria-label="Images">
@@ -123,6 +129,17 @@
       <span id="lora_count"></span>
     </div>
     <div id="lora_cards"></div>
+  </div>
+</main>
+
+<main id="page_pnginfo" role="tabpanel" aria-labelledby="tab_pnginfo" hidden>
+  <div id="pnginfo_columns">
+    <div class="image-field" id="pnginfo_image" data-label="Image"></div>
+    <div id="pnginfo">
+      <div class="row"><button class="primary" id="send_txt2img" disabled>Send to txt2img</button></div>
+      <div id="pnginfo_message" role="status"></div>
+      <div id="pnginfo_entries"></div>
+    </div>
   </div>
 </main>
 

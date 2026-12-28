@@ -47,25 +47,33 @@ FIELDS_FROM_INFOTEXT = {
 }
 
 
+def options_from_infotext(values: dict, options: Options) -> list[tuple[str, str, object]]:
+    """[(label, option, value)] for the options that differ from the current ones."""
+    found = [(label, name, cast(name, values[label])) for label, name in FROM_INFOTEXT.items() if values.get(label) is not None]
+    return [x for x in found if x[2] != options.data.get(x[1])]
+
+
+def fields_from_infotext(values: dict) -> dict:
+    found = {field: values[label] for field, label in FIELDS_FROM_INFOTEXT.items() if values.get(label) is not None}
+    found["sampler_name"], found["scheduler"] = resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
+    found["enable_hr"] = "Denoising strength" in values and any(
+        label in values for label in ("Hires upscale", "Hires upscaler", "Hires resize-1"))
+    return found
+
+
 def apply_infotext(request: Txt2ImgRequest, options: Options):
     """Fills the fields the request does not set."""
     if not request.infotext:
         return
     values = parse_infotext(request.infotext)
-    found = {field: values[label] for field, label in FIELDS_FROM_INFOTEXT.items() if values.get(label) is not None}
-    found["sampler_name"], found["scheduler"] = resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
-    found["enable_hr"] = "Denoising strength" in values and any(
-        label in values for label in ("Hires upscale", "Hires upscaler", "Hires resize-1"))
+    found = fields_from_infotext(values)
     found = Txt2ImgRequest(**{k: v for k, v in found.items() if k not in request.model_fields_set})
     for name in found.model_fields_set:
         setattr(request, name, getattr(found, name))
 
     overrides = dict(request.override_settings or {})
-    for label, name in FROM_INFOTEXT.items():
-        if values.get(label) is not None:
-            value = cast(name, values[label])
-            if value != options.data.get(name):
-                overrides.setdefault(name, value)
+    for _, name, value in options_from_infotext(values, options):
+        overrides.setdefault(name, value)
     request.override_settings = overrides
 
 
@@ -203,6 +211,9 @@ class Service:
             for warning in warnings:
                 log.warning(warning)
 
+            if request.save_images and result.infotexts:  # read by the page when the prompt is empty
+                self.out.mkdir(parents=True, exist_ok=True)
+                (self.out / "params.txt").write_text(result.infotexts[0], encoding="utf-8")
             images, infotexts, first = list(result.images), list(result.infotexts), 0
             save = bool(request.save_images)
             if save and options["samples_save"]:
