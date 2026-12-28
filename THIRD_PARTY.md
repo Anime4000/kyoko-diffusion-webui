@@ -13,6 +13,7 @@
 | [DominikDoom/a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) | MIT | `kyoko/server/static/complete.js`, `suggest.js`, `tags/`, `kyoko/server/web.py` |
 | [mcmonkeyprojects/sd-dynamic-thresholding](https://github.com/mcmonkeyprojects/sd-dynamic-thresholding) | MIT | `kyoko/engine/dynthres.py`, `kyoko/server/scripts.py` |
 | [Coyote-A/ultimate-upscale-for-automatic1111](https://github.com/Coyote-A/ultimate-upscale-for-automatic1111) | GPL-3.0 | `kyoko/engine/ultimate.py`, `kyoko/server/scripts.py` |
+| [VizzleTF/luci-theme-footstrap](https://github.com/VizzleTF/luci-theme-footstrap) | Apache-2.0 | `kyoko/server/static/style.css`: colours, radii and proportions |
 
 The project is AGPL-3.0, see `LICENSE`. Add a row here for every new port.
 

@@ -69,7 +69,7 @@ function setupTabs(list) {
         }
         $(tab.getAttribute("aria-controls")).hidden = false; // two tabs can share a panel
     };
-    list.addEventListener("click", event => event.target.closest("[role=tab]") && select(event.target));
+    list.addEventListener("click", event => event.target.closest("[role=tab]") && select(event.target.closest("[role=tab]")));
     list.addEventListener("keydown", event => {
         const move = {ArrowRight: 1, ArrowLeft: -1}[event.key];
         if (!move) return;
@@ -96,7 +96,12 @@ function setupSlider(box) {
         number.value = range.value;
         number.dispatchEvent(new Event("input", {bubbles: true}));
     });
-    number.addEventListener("input", () => { range.value = number.value; });
+    const follow = () => {
+        range.value = number.value;
+        range.style.setProperty("--done", `${(range.value - min) / (max - min) * 100}%`);
+    };
+    number.addEventListener("input", follow);
+    follow();
     head.append(title, number);
     box.append(head, range);
 }
@@ -329,7 +334,7 @@ async function pasteText(text) {
     showMessage(warnings.join("\n"), true);
 }
 
-/** Dropping an image on a prompt field puts its text there. The ↙️ button then reads it. */
+/** Dropping an image on a prompt field puts its text there. The "Read parameters" button then reads it. */
 function setupPromptDrop(area) {
     area.addEventListener("dragover", event => event.dataTransfer.types.includes("Files") && event.preventDefault());
     area.addEventListener("drop", attempt(async event => {

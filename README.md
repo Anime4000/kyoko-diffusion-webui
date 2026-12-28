@@ -84,6 +84,10 @@ PNG Info shows the text stored in an image. "Send to txt2img", "Send to img2img"
 or with the last generation if the field is empty. Options that differ from the current ones appear under "Override settings".
 The checkpoint is not changed; a message says if the image was made with another one.
 
+### Look
+
+The page follows the light or dark setting of the system and works on a phone. The style is based on [luci-theme-footstrap](https://github.com/VizzleTF/luci-theme-footstrap).
+
 ### Type badges
 
 LoRAs and checkpoints have a coloured badge with their type: SDXL, SD1.5, SD2, SD3, Flux, Anima or Unknown. It is read from the weights in the file, not
