@@ -50,7 +50,7 @@ Work top to bottom. A task is done when its check passes.
 ## Step 4: image tools
 
 - [x] **4.1** Hires fix
-- [ ] **4.2** img2img and inpaint
+- [x] **4.2** img2img and inpaint
 - [ ] **4.3** Ultimate Upscale, dynamic thresholding
 
 ## Step 5

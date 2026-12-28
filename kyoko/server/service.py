@@ -16,15 +16,15 @@ from pathlib import Path
 import torch
 
 from kyoko.cli import next_number
-from kyoko.config import GenerationConfig, HiresConfig
+from kyoko.config import GenerationConfig, HiresConfig, Img2ImgConfig
 from kyoko.engine.infotext import VERSION, parse_infotext
 from kyoko.engine.lora import LoraLibrary
 from kyoko.engine.pipeline import Pipeline, check_config
 from kyoko.engine.schedule import SAMPLERS_MAP, resolve_sampler
 from kyoko.engine.upscale import UpscalerLibrary
 from kyoko.server.checkpoints import CheckpointInfo, CheckpointList
-from kyoko.server.images import FORMATS, image_grid, write_image
-from kyoko.server.models import Txt2ImgRequest
+from kyoko.server.images import FORMATS, decode_picture, image_grid, write_image
+from kyoko.server.models import GenerationRequest, Img2ImgRequest, Txt2ImgRequest
 from kyoko.server.options import DEFAULTS, FROM_INFOTEXT, Options, cast
 from kyoko.server.state import State
 
@@ -48,7 +48,16 @@ FIELDS_FROM_INFOTEXT = {
     "hr_scale": "Hires upscale", "hr_upscaler": "Hires upscaler", "hr_second_pass_steps": "Hires steps", "hr_resize_x": "Hires resize-1",
     "hr_resize_y": "Hires resize-2", "hr_checkpoint_name": "Hires checkpoint", "hr_prompt": "Hires prompt",
     "hr_negative_prompt": "Hires negative prompt",
+    "mask_blur": "Mask blur", "inpaint_full_res_padding": "Masked area padding",
 }
+CHOICES_FROM_INFOTEXT = {  # the request has the position in the list
+    "inpainting_mask_invert": ("Mask mode", ("Inpaint masked", "Inpaint not masked")),
+    "inpainting_fill": ("Masked content", ("fill", "original", "latent noise", "latent nothing")),
+    "inpaint_full_res": ("Inpaint area", ("Whole picture", "Only masked")),
+}
+# A1111 does not take the others from the text in an img2img request
+IMG2IMG_FROM_INFOTEXT = {"steps", "sampler_name", "scheduler", "seed", "subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h",
+                         "refiner_checkpoint", "refiner_switch_at"}
 SAME = {"hr_checkpoint_name": "Use same checkpoint", "hr_sampler_name": "Use same sampler", "hr_scheduler": "Use same scheduler"}
 
 
@@ -60,6 +69,9 @@ def options_from_infotext(values: dict, options: Options) -> list[tuple[str, str
 
 def fields_from_infotext(values: dict) -> dict:
     found = {field: values[label] for field, label in FIELDS_FROM_INFOTEXT.items() if values.get(label) is not None}
+    for field, (label, choices) in CHOICES_FROM_INFOTEXT.items():
+        if values.get(label) in choices:
+            found[field] = choices.index(values[label])
     found["sampler_name"], found["scheduler"] = resolve_sampler(values.get("Sampler"), values.get("Schedule type"))
     sampler, scheduler = resolve_sampler(
         *(values.get(first if values.get(label) in (None, same) else label) for first, label, same in (
@@ -71,13 +83,15 @@ def fields_from_infotext(values: dict) -> dict:
     return found
 
 
-def apply_infotext(request: Txt2ImgRequest, options: Options):
+def apply_infotext(request: GenerationRequest, options: Options):
     """Fills the fields the request does not set."""
     if not request.infotext:
         return
     values = parse_infotext(request.infotext)
     found = fields_from_infotext(values)
-    found = Txt2ImgRequest(**{k: v for k, v in found.items() if k not in request.model_fields_set})
+    if isinstance(request, Img2ImgRequest):
+        found = {k: v for k, v in found.items() if k in IMG2IMG_FROM_INFOTEXT}
+    found = type(request)(**{k: v for k, v in found.items() if k not in request.model_fields_set})
     for name in found.model_fields_set:
         setattr(request, name, getattr(found, name))
 
@@ -87,12 +101,17 @@ def apply_infotext(request: Txt2ImgRequest, options: Options):
     request.override_settings = overrides
 
 
-def check_supported(request: Txt2ImgRequest):
-    if request.enable_hr:
+def check_supported(request: GenerationRequest):
+    if isinstance(request, Img2ImgRequest):
+        if request.init_images is None:
+            raise RequestError(404, "Init image not found")
+        if request.latent_mask:
+            raise RequestError(501, "latent_mask is not implemented")
+    elif request.enable_hr:
         if request.hr_checkpoint_name not in (None, "", SAME["hr_checkpoint_name"]):
             raise RequestError(501, "Hires fix with another checkpoint is not implemented")
-        if request.firstpass_image:
-            raise RequestError(501, "firstpass_image is not implemented")
+    if request.firstpass_image:
+        raise RequestError(501, "firstpass_image is not implemented")
     for name in ("restore_faces", "tiling"):
         if getattr(request, name):
             raise RequestError(501, f"{name} is not implemented")
@@ -111,8 +130,16 @@ def find_sampler(name: str | None, scheduler: str | None) -> tuple[str, str]:
     return sampler, scheduler
 
 
+def make_img2img(r: dict) -> Img2ImgConfig:
+    blur_x, blur_y = (r["mask_blur_x"], r["mask_blur_y"]) if r["mask_blur"] is None else (r["mask_blur"], r["mask_blur"])
+    names = ("denoising_strength", "resize_mode", "mask_round", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding")
+    return Img2ImgConfig(tuple(decode_picture(x) for x in r["init_images"]), mask=decode_picture(r["mask"]) if r["mask"] else None,
+                         mask_blur_x=blur_x, mask_blur_y=blur_y, inpainting_mask_invert=bool(r["inpainting_mask_invert"]),
+                         **{name: r[name] for name in names})
+
+
 def make_hires(r: dict) -> HiresConfig | None:
-    if not r["enable_hr"]:
+    if not r.get("enable_hr"):
         return None
     sampler, scheduler = (None if r[name] in ("", SAME[name]) else r[name] for name in ("hr_sampler_name", "hr_scheduler"))
     if sampler:
@@ -123,25 +150,28 @@ def make_hires(r: dict) -> HiresConfig | None:
                        resolve_sampler(None, scheduler, False)[1] if scheduler else None, r["hr_prompt"], r["hr_negative_prompt"])
 
 
-def make_config(request: Txt2ImgRequest) -> GenerationConfig:
+def make_config(request: GenerationRequest) -> GenerationConfig:
     # null means the default
-    r = {name: Txt2ImgRequest.model_fields[name].default if value is None else value for name, value in dict(request).items()}
-    if r["firstphase_width"] or r["firstphase_height"]:  # an old way to set the size of the first pass
+    r = {name: type(request).model_fields[name].default if value is None else value for name, value in dict(request).items()}
+    if r.get("firstphase_width") or r.get("firstphase_height"):  # an old way to set the size of the first pass
         r["width"], r["height"] = r["firstphase_width"], r["firstphase_height"]
     sampler, scheduler = find_sampler(r["sampler_name"] or r["sampler_index"], r["scheduler"])
     chosen = r["scheduler"] or (scheduler if scheduler != "Automatic" else None)
     sampler, scheduler = resolve_sampler(sampler, chosen, convert_automatic=False)
     names = ("prompt", "negative_prompt", "width", "height", "steps", "cfg_scale", "seed", "subseed", "subseed_strength",
              "seed_resize_from_w", "seed_resize_from_h", "batch_size", "n_iter")
-    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, hires=make_hires(r), **{name: r[name] for name in names})
+    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, hires=make_hires(r),
+                            img2img=make_img2img(r) if isinstance(request, Img2ImgRequest) else None, **{name: r[name] for name in names})
 
 
-def make_settings(request: Txt2ImgRequest, options: Options):
+def make_settings(request: GenerationRequest, options: Options):
     changes = {}
     if request.eta is not None:
         changes["eta_ancestral"] = request.eta
     if request.s_min_uncond is not None:
         changes["s_min_uncond"] = request.s_min_uncond
+    if isinstance(request, Img2ImgRequest) and request.initial_noise_multiplier is not None:
+        changes["initial_noise_multiplier"] = request.initial_noise_multiplier
     for name in ("s_churn", "s_tmin", "s_tmax", "s_noise"):
         # in A1111 an option that is not the default wins over the request
         value = getattr(request, name)
@@ -210,14 +240,23 @@ class Service:
             self.options.update(values)
             self.options.save()
 
-    # --- txt2img ----------------------------------------------------------------------------------
+    # --- txt2img and img2img ----------------------------------------------------------------------
 
     def txt2img(self, request: Txt2ImgRequest):
+        return self._run("txt2img", request)
+
+    def img2img(self, request: Img2ImgRequest):
+        return self._run("img2img", request)
+
+    def _run(self, kind: str, request: GenerationRequest):
         """Returns (images, info as JSON text, options of this run)."""
         apply_infotext(request, self.options)
         check_supported(request)
         config = make_config(request)
         check_config(config)
+        batch_size = config.batch_size  # with fewer start images than this, as many as there are
+        if config.img2img and len(config.img2img.images) > 1:
+            batch_size = len(config.img2img.images)
 
         with self.lock:
             options = self.options.copy()
@@ -230,12 +269,12 @@ class Service:
                     self.options.update(overrides)
             settings = make_settings(request, options)
 
-            self.state.begin("scripts_txt2img", config.n_iter * (2 if config.hires else 1), config.steps)
+            self.state.begin(f"scripts_{kind}", config.n_iter * (2 if config.hires else 1), config.steps)
             try:
                 if options["samples_format"].lower() not in FORMATS:
                     raise RequestError(500, "Invalid image format")
                 pipeline = self.load(self.selected_checkpoint(options))
-                result = pipeline.txt2img(config, settings, self.state, use_loras=not request.disable_extra_networks)
+                result = pipeline.generate(config, settings, self.state, use_loras=not request.disable_extra_networks)
                 timestamp = self.state.job_timestamp
             finally:
                 self.state.end()
@@ -252,12 +291,12 @@ class Service:
             images, infotexts, first = list(result.images), list(result.infotexts), 0
             save = bool(request.save_images)
             if save and options["samples_save"]:
-                self._save("txt2img-images", result.images, result.seeds, options)
+                self._save(f"{kind}-images", result.images, result.seeds, options)
             if save and (options["return_grid"] or options["grid_save"]) and (len(images) > 1 or images and not options["grid_only_if_multiple"]):
-                grid = image_grid(images, config.batch_size, options)
+                grid = image_grid(images, batch_size, options)
                 grid.info["parameters"] = infotexts[0]
                 if options["grid_save"]:
-                    self._save("txt2img-grids", [grid], ["grid"], options)
+                    self._save(f"{kind}-grids", [grid], ["grid"], options)
                 if options["return_grid"]:
                     images.insert(0, grid)
                     infotexts.insert(0, infotexts[0])
@@ -270,7 +309,7 @@ class Service:
             "seed": result.seeds[0], "all_seeds": result.seeds, "subseed": result.subseeds[0], "all_subseeds": result.subseeds,
             "subseed_strength": config.subseed_strength, "width": config.width, "height": config.height,
             "sampler_name": config.sampler_name, "cfg_scale": config.cfg_scale, "steps": config.steps,
-            "batch_size": config.batch_size, "restore_faces": False, "face_restoration_model": None,
+            "batch_size": batch_size, "restore_faces": False, "face_restoration_model": None,
             "sd_model_name": pipeline.model.path.stem, "sd_model_hash": pipeline.model_hash, "sd_vae_name": None, "sd_vae_hash": None,
             "seed_resize_from_w": config.seed_resize_from_w, "seed_resize_from_h": config.seed_resize_from_h,
             "denoising_strength": request.denoising_strength, "extra_generation_params": result.extra, "index_of_first_image": first,

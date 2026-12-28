@@ -2,13 +2,14 @@
 
 | Source | License | Used in |
 |---|---|---|
-| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py`, `kyoko/engine/attention.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py`, `kyoko/engine/checkpoint.py`, `kyoko/engine/denoiser.py`, `kyoko/engine/samplers.py`, `kyoko/engine/brownian.py`, `kyoko/engine/lora.py`, `kyoko/engine/hashes.py`, `kyoko/engine/infotext.py`, `kyoko/engine/pipeline.py`, `kyoko/engine/upscale.py`, `kyoko/server/` |
+| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py`, `kyoko/engine/attention.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py`, `kyoko/engine/checkpoint.py`, `kyoko/engine/denoiser.py`, `kyoko/engine/samplers.py`, `kyoko/engine/brownian.py`, `kyoko/engine/lora.py`, `kyoko/engine/hashes.py`, `kyoko/engine/infotext.py`, `kyoko/engine/pipeline.py`, `kyoko/engine/upscale.py`, `kyoko/engine/img2img.py`, `kyoko/server/` |
 | [crowsonkb/k-diffusion](https://github.com/crowsonkb/k-diffusion) | MIT | `kyoko/engine/schedule.py`, `kyoko/engine/denoiser.py`, `kyoko/engine/samplers.py`, `kyoko/engine/brownian.py` |
 | [Stability-AI/generative-models](https://github.com/Stability-AI/generative-models) | MIT | `kyoko/engine/schedule.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py` |
 | [huggingface/transformers](https://github.com/huggingface/transformers) | Apache-2.0 | `kyoko/engine/text.py` |
 | [mlfoundations/open_clip](https://github.com/mlfoundations/open_clip) | MIT | `kyoko/engine/text.py` |
 | [google-research/torchsde](https://github.com/google-research/torchsde) | Apache-2.0 | `kyoko/engine/brownian.py` |
 | [chaiNNer-org/spandrel](https://github.com/chaiNNer-org/spandrel) | MIT | `kyoko/engine/upscale.py` |
+| [opencv/opencv](https://github.com/opencv/opencv) | Apache-2.0 | `kyoko/engine/img2img.py` |
 | [DominikDoom/a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) | MIT | `kyoko/server/static/complete.js`, `suggest.js`, `tags/`, `kyoko/server/web.py` |
 
 The project is AGPL-3.0, see `LICENSE`. Add a row here for every new port.

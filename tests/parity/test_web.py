@@ -1,5 +1,6 @@
 """The web page: LoRA cards, token counter, and the JavaScript ports beside A1111's scripts in a browser without a window."""
 
+import ast
 import enum
 import functools
 import html
@@ -228,6 +229,10 @@ def test_settings_page_options():
 
 # --- settings from an image -----------------------------------------------------------------------
 
+INPAINT = {"mask_blur": "Mask blur", "inpainting_mask_invert": "Mask mode", "inpainting_fill": "Masked content", "inpaint_full_res": "Inpaint area",
+           "inpaint_full_res_padding": "Masked area padding"}
+
+
 def paste_service(**changes):
     chosen = Options()
     chosen.update(changes)
@@ -237,6 +242,8 @@ def paste_service(**changes):
 @pytest.mark.parametrize("text", [t for t in TEXTS if "Seed" in t] + [
     "a\nSteps: 20, Sampler: Euler, Schedule type: Karras, Seed: 1, Size: 64x64, Denoising strength: 0.4, Hires sampler: DPM++ 2M, "
     "Hires schedule type: Exponential, Hires prompt: b, Hires upscale: 1.5, Hires steps: 3, Hires upscaler: Lanczos",
+    "a\nSteps: 20, Sampler: Euler, Seed: 1, Size: 64x64, Denoising strength: 0.4, Mask mode: Inpaint not masked, Mask blur: 7, Inpaint area: Only masked, "
+    "Masked area padding: 48, Masked content: latent noise",
     "a\nSteps: 20, Sampler: Euler, Seed: 1, Denoising strength: 0.4, Hires resize: 100x0, Hires sampler: DPM++ 2M Karras",
     "a\nSteps: 20, Sampler: Euler a, Seed: 1, Variation seed: 5, Variation seed strength: 0.3, Seed resize from: 512x768",
 ], ids=str)
@@ -248,7 +255,8 @@ def test_paste(ref, reader, text):  # noqa: F811
         for name, label in re.findall(r'PasteField\((?:toprow\.|self\.)?(\w+), "([^"]+)"', source[:source.find("img2img_paste_fields")]):
             labels.setdefault(name, label)
     found = web.paste(text, paste_service())
-    shown = {name for name in web.PAGE_FIELDS if name not in ("sampler_name", "scheduler", "enable_hr", "hr_sampler_name", "hr_scheduler")}
+    shown = {name for name in web.PAGE_FIELDS if name not in ("sampler_name", "scheduler", "enable_hr", "hr_sampler_name", "hr_scheduler",
+                                                               *INPAINT)}
     assert shown <= set(labels)
     for name in shown:
         value = values.get(labels[name])
@@ -263,6 +271,14 @@ def test_paste(ref, reader, text):  # noqa: F811
     if values["Sampler"] in schedule.SAMPLERS_MAP:
         assert (found["fields"]["hr_sampler_name"], found["fields"]["hr_scheduler"]) == second(values)
     assert found["fields"]["enable_hr"] == ("Denoising strength" in values and any(x in values for x in ("Hires upscale", "Hires upscaler", "Hires resize-1")))
+    source = (A1111 / "modules/ui.py").read_text(encoding="utf-8")
+    source = source[source.index("def create_ui"):]
+    for name, label in INPAINT.items():
+        assert re.search(rf"""\({name}, ['"]{label}['"]\)""", source)
+        value = values.get(label)
+        if value is not None and (choices := re.search(rf"""^\s+{name} = gr\.Radio\(.*choices=(\[[^\]]+\]), """, source, re.M)):
+            value = ast.literal_eval(choices[1]).index(value)
+        assert found["fields"].get(name) == (None if value is None else int(value)), name
     assert found["extra"] == ("Variation seed" in values or "Seed resize from-1" in values)
 
 

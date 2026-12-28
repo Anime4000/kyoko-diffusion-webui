@@ -19,6 +19,13 @@ const SECTIONS = [
         ["sgm_noise_multiplier", "SGM noise multiplier", "check", null, "Match initial noise to official SDXL implementation. Only useful for reproducing images."],
         ["sd_noise_schedule", "Noise schedule for sampling", ["Default", "Zero Terminal SNR"], null, "For use with zero terminal SNR trained models."],
     ]],
+    ["img2img", [
+        ["initial_noise_multiplier", "Noise multiplier for img2img", "number", {min: 0, max: 1.5}],
+        ["img2img_fix_steps", "With img2img, do exactly the amount of steps the slider specifies.", "check", null, "Normally you'd do less with less denoising."],
+        ["img2img_background_color", "With img2img, fill transparent parts of the input image with this color.", "color"],
+        ["overlay_inpaint", "Overlay original for inpaint", "check", null, "When inpainting, overlay the original image over the areas that weren't inpainted."],
+        ["upscaler_for_img2img", "Upscaler for img2img", ["None"], null, "None = Lanczos."],
+    ]],
     ["Hires fix and upscaling", [
         ["img2img_extra_noise", "Extra noise multiplier for img2img and hires fix", "number", {min: 0, max: 1}, "0 = disabled. Should be lower than denoising strength."],
         ["ESRGAN_tile", "Tile size for ESRGAN upscalers", "whole", {min: 0, max: 512}, "0 = no tiling."],
@@ -66,8 +73,8 @@ function makeOption([name, label, kind, limits, help]) {
         input.append(...kind.map(x => new Option(x)));
     } else {
         input = document.createElement("input");
-        input.type = kind == "check" ? "checkbox" : "number";
-        if (kind != "check") Object.assign(input, {step: kind == "whole" ? 1 : "any", required: true}, limits);
+        input.type = {check: "checkbox", color: "color"}[kind] ?? "number";
+        if (input.type == "number") Object.assign(input, {step: kind == "whole" ? 1 : "any", required: true}, limits);
     }
     input.id = title.htmlFor;
     if (kind == "check") {
@@ -103,6 +110,10 @@ export function buildSettings(parent) {
     }
 }
 
+export function setChoices(name, choices) {
+    input(name).replaceChildren(...choices.map(x => new Option(x)));
+}
+
 export function showSettings(values) {
     for (const [name, , kind] of all) {
         if (kind == "check") {
@@ -110,8 +121,8 @@ export function showSettings(values) {
             continue;
         }
         // a value that is not in the list, such as "jpeg", must not be lost
-        if (Array.isArray(kind) && ![...input(name).options].some(x => x.value == values[name])) input(name).add(new Option(values[name]));
-        input(name).value = values[name];
+        if (Array.isArray(kind) && ![...input(name).options].some(x => x.value == (values[name] ?? "None"))) input(name).add(new Option(values[name]));
+        input(name).value = values[name] ?? "None";
     }
 }
 
@@ -120,7 +131,7 @@ export function readSettings() {
     const values = {};
     for (const [name, , kind] of all) {
         if (!input(name).reportValidity()) return null;
-        values[name] = kind == "check" ? input(name).checked : Array.isArray(kind) ? input(name).value : Number(input(name).value);
+        values[name] = kind == "check" ? input(name).checked : Array.isArray(kind) || kind == "color" ? input(name).value : Number(input(name).value);
     }
     return values;
 }

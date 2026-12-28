@@ -63,7 +63,7 @@ def a1111_denoiser(_a1111, kdiff):
     return _load("modules.sd_samplers_cfg_denoiser", A1111 / "modules/sd_samplers_cfg_denoiser.py")
 
 
-def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12, cfg=7.0):
+def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12, cfg=7.0, inpaint=False):
     settings = EngineSettings(**options)
     ref.reset(live_preview_content="Prompt", **options)
     text = FakeText()
@@ -71,9 +71,13 @@ def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12,
     uncond = parser.get_learned_conditioning(text, negatives, steps)
     empty = text.get_learned_conditioning([""])["crossattn"]
     alphas = schedule.sdxl_alphas_cumprod()
+    original, change = (torch.rand(n, 4, 8, 6, generator=torch.Generator().manual_seed(n)) for n in (len(prompts), 1))
+    change = change[0]
+    keep = 1 - change
 
     fake = FakeUNet()
-    mine = CFGDenoiser(ModelDenoiser(fake, schedule.DiscreteSchedule(alphas), v), cond, uncond, cfg, settings, steps, empty)
+    mine = CFGDenoiser(ModelDenoiser(fake, schedule.DiscreteSchedule(alphas), v), cond, uncond, cfg, settings, steps, empty,
+                       (lambda x: x * change + original * keep) if inpaint else None)
 
     their_fake = FakeUNet()
     their_fake.alphas_cumprod = alphas
@@ -85,6 +89,8 @@ def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12,
     theirs = cls(types.SimpleNamespace())
     theirs.p = types.SimpleNamespace(extra_generation_params={}, scripts=None)
     theirs.total_steps = steps
+    if inpaint:
+        theirs.mask, theirs.nmask, theirs.init_latent = keep, change, original
 
     x = torch.randn(len(prompts), 4, 8, 6, generator=torch.Generator().manual_seed(0)) * 14
     image_cond = torch.zeros(len(prompts), 5, 1, 1)
@@ -177,3 +183,8 @@ def test_unet_runner(ref, sgm, monkeypatch, device, dtype):
         theirs = apply_model(wrapper.forward, wrapper(their_unet), x, t, dict(cond))
     assert mine.dtype == theirs.dtype == dtype
     assert torch.equal(mine, theirs)
+
+
+def test_inpaint(ref, kdiff, a1111_denoiser):
+    """The original latent is blended in after guidance, on every step."""
+    run_both(ref, kdiff, a1111_denoiser, ["a [b:c:0.5]", "d"], ["", "n"], {}, inpaint=True)

@@ -9,7 +9,7 @@ import time
 from dataclasses import fields, replace
 from pathlib import Path
 
-from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig, Img2ImgConfig
 
 
 def parse_settings(items: list[str]) -> dict:
@@ -41,7 +41,7 @@ def next_number(folder: Path) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     defaults = GenerationConfig()
-    p = argparse.ArgumentParser(prog="python -m kyoko.cli", description="SDXL txt2img.")
+    p = argparse.ArgumentParser(prog="python -m kyoko.cli", description="SDXL txt2img and img2img.")
     p.add_argument("--ckpt", required=True, type=Path)
     p.add_argument("--prompt", required=True)
     p.add_argument("--negative", default="", dest="negative_prompt")
@@ -60,8 +60,16 @@ def build_parser() -> argparse.ArgumentParser:
     hires.add_argument("--hires", type=float, metavar="SCALE", help="a second pass at this scale, e.g. 1.5")
     hires.add_argument("--hires-upscaler", default="Latent", help='"Latent", "Lanczos" or a model of --upscaler-dir')
     hires.add_argument("--hires-steps", type=int, default=h.steps, help="0 = as in the first pass")
-    hires.add_argument("--denoising-strength", type=float, default=h.denoising_strength)
-    hires.add_argument("--upscaler-dir", type=Path, action="append", default=[], help="folder with ESRGAN models")
+    p.add_argument("--denoising-strength", type=float, default=h.denoising_strength, help="for Hires fix and img2img")
+    p.add_argument("--upscaler-dir", type=Path, action="append", default=[], help="folder with ESRGAN models")
+    img2img = p.add_argument_group("img2img")
+    img2img.add_argument("--init-image", type=Path, help="start from this image")
+    img2img.add_argument("--resize-mode", type=int, choices=range(4), default=0,
+                         help="0 just resize, 1 crop and resize, 2 resize and fill, 3 just resize (latent)")
+    img2img.add_argument("--mask", type=Path, help="inpaint: only the white part changes")
+    img2img.add_argument("--mask-blur", type=int, default=4)
+    img2img.add_argument("--mask-content", type=int, choices=range(4), default=1, help="0 fill, 1 original, 2 latent noise, 3 latent nothing")
+    img2img.add_argument("--only-masked", type=int, metavar="PADDING", help="generate only the area around the mask, with this many pixels around it")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="an EngineSettings field, e.g. randn_source=CPU")
     p.add_argument("--out", type=Path, default=Path("outputs"))
     p.add_argument("--device", default="cuda")
@@ -75,6 +83,20 @@ def main(argv=None) -> int:
     config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names and k != "hires"})
     if args.hires:
         config = replace(config, hires=HiresConfig(args.denoising_strength, args.hires, upscaler=args.hires_upscaler, steps=args.hires_steps))
+
+    if args.init_image:
+        from PIL import Image, ImageOps
+        try:
+            image, mask = (ImageOps.exif_transpose(Image.open(path)) if path else None for path in (args.init_image, args.mask))
+        except OSError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+        config = replace(config, img2img=Img2ImgConfig(
+            (image,), args.denoising_strength, args.resize_mode, mask, args.mask_blur, args.mask_blur, inpainting_fill=args.mask_content,
+            inpaint_full_res=args.only_masked is not None, inpaint_full_res_padding=args.only_masked or 0))
+    elif args.mask:
+        print("Error: --mask needs --init-image", file=sys.stderr)
+        return 1
 
     # torch is slow to import: check the arguments first
     from kyoko.engine.checkpoint import CheckpointError
@@ -91,7 +113,7 @@ def main(argv=None) -> int:
                                  embeddings=args.embeddings_dir, upscalers=UpscalerLibrary(args.upscaler_dir, args.device))
         print(f"Loaded in {time.perf_counter() - start:.1f} s")
         start = time.perf_counter()
-        result = pipeline.txt2img(config, settings)
+        result = pipeline.generate(config, settings)
     except (CheckpointError, GenerationError, LoraError, FileNotFoundError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

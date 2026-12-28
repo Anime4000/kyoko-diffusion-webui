@@ -1,15 +1,20 @@
-import {imageFile, readImage, setupImageField} from "./images.js";
+import {imageFile, readFile, readImage, setupImageField} from "./images.js";
+import {setupMask} from "./mask.js";
 import {editAttention, hasNetwork, toggleNetwork} from "./prompt.js";
-import {buildSettings, readSettings, showSettings} from "./settings.js";
+import {buildSettings, readSettings, setChoices, showSettings} from "./settings.js";
 import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "./suggest.js";
 
 const $ = id => document.getElementById(id);
-const STORED = "kyoko.txt2img";
 const NUMBERS = ["steps", "width", "height", "n_iter", "batch_size", "cfg_scale", "seed", "subseed", "subseed_strength",
-    "seed_resize_from_w", "seed_resize_from_h", "denoising_strength", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y"];
-const HIRES = ["denoising_strength", "hr_upscaler", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y", "hr_sampler_name",
+    "seed_resize_from_w", "seed_resize_from_h", "denoising_strength", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y",
+    "resize_mode", "scale_by", "brush", "mask_blur", "inpainting_mask_invert", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding"];
+const HIRES = ["hr_upscaler", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y", "hr_sampler_name",
     "hr_scheduler", "hr_prompt", "hr_negative_prompt"];
-const FIELDS = ["prompt", "negative_prompt", "sampler_name", "scheduler", "enable_hr", ...HIRES, ...NUMBERS.filter(x => !HIRES.includes(x))];
+const INPAINT = ["mask_blur", "inpainting_mask_invert", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding"];
+const PAGE_ONLY = ["size_mode", "scale_by", "brush"]; // not part of a request
+const FIELDS = [...new Set(["prompt", "negative_prompt", "sampler_name", "scheduler", "enable_hr", "size_mode", ...HIRES, ...NUMBERS])];
+// fields of one tab only
+const ONLY = {txt2img: ["enable_hr", ...HIRES], img2img: [...PAGE_ONLY, "resize_mode", ...INPAINT]};
 const SAME = {hr_sampler_name: "Use same sampler", hr_scheduler: "Use same scheduler"};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -50,8 +55,9 @@ function setupTabs(list) {
         for (const other of tabs) {
             other.setAttribute("aria-selected", other == tab);
             other.tabIndex = other == tab ? 0 : -1;
-            $(other.getAttribute("aria-controls")).hidden = other != tab;
+            $(other.getAttribute("aria-controls")).hidden = true;
         }
+        $(tab.getAttribute("aria-controls")).hidden = false; // two tabs can share a panel
     };
     list.addEventListener("click", event => event.target.closest("[role=tab]") && select(event.target));
     list.addEventListener("keydown", event => {
@@ -94,25 +100,48 @@ function setValue(id, value) {
 const readForm = () => Object.fromEntries(FIELDS.map(id => [id,
     $(id).type == "checkbox" ? $(id).checked : NUMBERS.includes(id) ? Number($(id).value) : $(id).value]));
 
+// txt2img and img2img share the page. Each has its own values.
+let mode = "txt2img", defaults = {};
+
+function setMode(value) {
+    if (mode == value) return;
+    store();
+    showMode(value);
+    restore();
+}
+
+function showMode(value) {
+    mode = value;
+    document.querySelectorAll(".txt2img, .img2img").forEach(x => { x.hidden = !x.classList.contains(mode); });
+    $(`denoising_${mode}`).append($("denoising_strength").closest(".slider"));
+    $("page_generate").setAttribute("aria-labelledby", `tab_${mode}`);
+}
+
 function store() {
     try {
-        localStorage.setItem(STORED, JSON.stringify({...readForm(), seed_extra: $("seed_extra").checked, overrides}));
+        localStorage.setItem(`kyoko.${mode}`, JSON.stringify({...readForm(), seed_extra: $("seed_extra").checked, overrides}));
     } catch { /* storage is full or off */ }
 }
 
 function restore() {
     let values = {};
     try {
-        values = JSON.parse(localStorage.getItem(STORED)) ?? {};
+        values = JSON.parse(localStorage.getItem(`kyoko.${mode}`)) ?? {};
     } catch { /* not readable: start with the defaults */ }
+    const restored = {};
     for (const id of FIELDS) {
-        if (values[id] === undefined || values[id] === null) continue;
-        if ($(id).tagName == "SELECT" && ![...$(id).options].some(x => x.value == values[id])) continue;
-        setValue(id, values[id]);
+        let value = values[id] ?? (mode == "img2img" && id == "denoising_strength" ? 0.75 : defaults[id]);
+        if ($(id).tagName == "SELECT" && ![...$(id).options].some(x => x.value == value)) value = defaults[id];
+        restored[id] = value;
     }
+    // each one is stored again when it changes, so not before all are known
+    for (const id of FIELDS) setValue(id, restored[id]);
     setExtra(Boolean(values.seed_extra));
     overrides = values.overrides ?? [];
     showOverrides();
+    $("hires").open = $("enable_hr").checked;
+    showSizes();
+    store();
 }
 
 function setExtra(value) {
@@ -120,21 +149,100 @@ function setExtra(value) {
     $("seed_extras").hidden = !value;
 }
 
+/** The fields that do nothing at the moment. */
+function unusedFields() {
+    if (mode == "txt2img") return [...ONLY.img2img, ...$("enable_hr").checked ? [] : [...HIRES, "denoising_strength"]];
+    return [...ONLY.txt2img, ...imageKind() == "img2img" ? INPAINT : [], ...$("size_mode").value == "by" ? ["width", "height"] : []];
+}
+
 function makeRequest() {
-    const unused = $("enable_hr").checked ? [] : HIRES;
+    const unused = unusedFields();
     const wrong = NUMBERS.filter(id => !unused.includes(id)).map($).find(input => !input.checkValidity() && !input.closest("[hidden]"));
     if (wrong) {
         $("tab_generation").click();
-        if (HIRES.includes(wrong.id)) $("hires").open = true;
+        if (mode == "txt2img" && [...HIRES, "denoising_strength"].includes(wrong.id)) $("hires").open = true;
         wrong.reportValidity();
         return null;
     }
     const request = {...readForm(), save_images: true, override_settings: Object.fromEntries(overrides.map(x => [x.name, x.value]))};
-    for (const id of unused) delete request[id];
+    for (const id of [...unused, ...PAGE_ONLY]) delete request[id];
+    if (mode == "img2img" && !addImages(request)) return null;
     if (!$("seed_extra").checked) {
         for (const id of ["subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]) delete request[id];
     }
     return request;
+}
+
+// --- the image and the mask for img2img --------------------------------------------------------------
+
+let initImage, maskImage, mask;
+const imageKind = () => document.querySelector("[name=kind]:checked").value;
+
+function addImages(request) {
+    const kind = imageKind();
+    const problem = !initImage.value ? "Choose an image first." : kind == "upload" && !maskImage.value ? "Choose a mask first."
+        : kind == "inpaint" && mask.empty ? "Draw over the part of the image to change first." : "";
+    if (problem) {
+        showMessage(problem);
+        return false;
+    }
+    request.init_images = [initImage.value];
+    if (kind != "img2img") request.mask = kind == "upload" ? maskImage.value : mask.read();
+    if ($("size_mode").value == "by") [request.width, request.height] = scaledSize();
+    return true;
+}
+
+function scaledSize() {
+    const scale = Number($("scale_by").value), {naturalWidth, naturalHeight} = initImage.image;
+    return [Math.trunc(naturalWidth * scale), Math.trunc(naturalHeight * scale)];
+}
+
+function showKind() {
+    const kind = imageKind();
+    $("mask_draw").hidden = kind != "inpaint";
+    $("mask_image").hidden = kind != "upload";
+    $("inpaint").hidden = kind == "img2img";
+    mask.setActive(kind == "inpaint");
+}
+
+function setKind(kind) {
+    document.querySelector(`[name=kind][value=${kind}]`).checked = true;
+    showKind();
+}
+
+/** The nearest size the fields accept. */
+function detectSize() {
+    if (!initImage.value) return;
+    const {naturalWidth, naturalHeight} = initImage.image;
+    setValue("width", Math.max(Math.round(naturalWidth / 8) * 8, 64));
+    setValue("height", Math.max(Math.round(naturalHeight / 8) * 8, 64));
+}
+
+/** Opens img2img with an image. fields: values to take over. */
+async function sendImage(data, kind, fields = {}) {
+    $("tab_img2img").click();
+    $("tab_generation").click();
+    setKind(kind);
+    for (const [id, value] of Object.entries(fields)) setValue(id, value);
+    await initImage.set(data);
+    detectSize();
+}
+
+async function sendSelected(kind) {
+    const data = await readFile(await (await fetch(images[selected].url)).blob());
+    const {prompt, negative_prompt, steps} = readForm();
+    const seed = info.all_seeds[Math.max(selected - info.index_of_first_image, 0)];
+    await sendImage(data, kind, mode == "txt2img" ? {prompt, negative_prompt, steps, seed} : {});
+}
+
+/** What the size fields lead to. */
+function showSizes() {
+    showHiresSize();
+    const by = mode == "img2img" && $("size_mode").value == "by";
+    $("size_fields").hidden = $("switch_size").hidden = by;
+    $("detect_size").hidden = by || mode != "img2img";
+    $("scale_by").closest(".slider").hidden = !by;
+    $("scaled_size").textContent = by && initImage.value ? `from ${initImage.image.naturalWidth}x${initImage.image.naturalHeight} to ${scaledSize().join("x")}` : "";
 }
 
 /** As calculate_target_resolution() of A1111. */
@@ -168,11 +276,13 @@ function showOverrides() {
 async function pasteText(text) {
     const {fields, extra, overrides: found, warnings} = await api("kyoko/paste", {text});
     for (const [id, value] of Object.entries(fields)) {
+        if (ONLY[mode == "txt2img" ? "img2img" : "txt2img"].includes(id)) continue;
         const isChoice = $(id).tagName == "SELECT";
         if (isChoice && ![...$(id).options].some(x => x.value == value)) warnings.push(`${document.querySelector(`label[for=${id}]`).textContent} ${value} is not available`);
         else setValue(id, value);
     }
     $("hires").open = $("enable_hr").checked;
+    if (mode == "img2img") setValue("size_mode", "to");
     setExtra(extra);
     overrides = found;
     showOverrides();
@@ -198,6 +308,7 @@ let pngText = "";
 async function showPngInfo(data) {
     pngText = "";
     $("send_txt2img").disabled = true;
+    $("pnginfo_img2img").disabled = $("pnginfo_inpaint").disabled = !data;
     $("pnginfo_entries").replaceChildren();
     $("pnginfo_message").textContent = "";
     if (!data) return;
@@ -244,6 +355,7 @@ function select(index) {
     $("image").src = $("viewer_image").src = url;
     $("image").alt = $("viewer_image").alt = `Image ${selected + 1} of ${images.length}`;
     Object.assign($("download"), {href: url, download: name, hidden: false});
+    $("send").hidden = false;
     $("infotext").textContent = info.infotexts[selected] ?? "";
     $("infotext").hidden = !info.infotexts[selected];
     [...$("thumbnails").children].forEach((x, i) => {
@@ -338,13 +450,13 @@ async function generate() {
     showMessage("");
     setBusy(true);
     for (const id of ["thumbnails", "time"]) $(id).replaceChildren();
-    $("infotext").hidden = $("download").hidden = true;
+    $("infotext").hidden = $("download").hidden = $("send").hidden = true;
     $("stage").disabled = true;
     const start = performance.now();
     let done = false;
     const progress = follow(() => done);
     try {
-        const answer = await api("sdapi/v1/txt2img", request);
+        const answer = await api(`sdapi/v1/${mode}`, request);
         done = true;
         showImages(answer);
         showMessage((info.warnings ?? []).join("\n"), true);
@@ -474,14 +586,31 @@ function connect() {
     $("interrupt").addEventListener("click", attempt(interrupt));
     $("settings").addEventListener("submit", event => event.preventDefault());
     document.addEventListener("keydown", event => {
-        if (event.key == "Enter" && (event.ctrlKey || event.metaKey) && !$("page_txt2img").hidden) {
+        if (event.key == "Enter" && (event.ctrlKey || event.metaKey) && !$("page_generate").hidden) {
             event.preventDefault();
             generate();
         } else if (event.key == "Escape" && !$("viewer").open) {
             attempt(interrupt)();
         }
     });
-    setupImageField($("pnginfo_image"), showPngInfo);
+    initImage = setupImageField($("init_image"), () => {
+        mask.reset();
+        showSizes();
+    });
+    maskImage = setupImageField($("mask_image"), () => {});
+    mask = setupMask(initImage, $("mask_tools"), $("brush"));
+    document.querySelectorAll("[name=kind]").forEach(x => x.addEventListener("change", showKind));
+    $("detect_size").addEventListener("click", detectSize);
+    for (const name of ["txt2img", "img2img"]) $(`tab_${name}`).addEventListener("click", () => setMode(name));
+    for (const kind of ["img2img", "inpaint"]) {
+        $(`send_${kind}`).addEventListener("click", attempt(() => sendSelected(kind)));
+        $(`pnginfo_${kind}`).addEventListener("click", attempt(async () => {
+            await sendImage(pngImage.value, kind);
+            if (pngText) await pasteText(pngText);
+            detectSize();
+        }));
+    }
+    const pngImage = setupImageField($("pnginfo_image"), showPngInfo);
     $("send_txt2img").addEventListener("click", attempt(async () => {
         $("tab_txt2img").click();
         $("tab_generation").click();
@@ -503,8 +632,8 @@ function connect() {
     }
     $("prompt").addEventListener("input", markCards);
     $("steps").addEventListener("input", countTokens);
-    $("page_txt2img").addEventListener("input", () => {
-        showHiresSize();
+    $("page_generate").addEventListener("input", () => {
+        showSizes();
         store();
     });
     $("enable_hr").addEventListener("change", () => { $("hires").open = $("enable_hr").checked; });
@@ -587,9 +716,11 @@ async function start() {
     fill("hr_sampler_name", [SAME.hr_sampler_name, ...samplerNames]);
     fill("hr_scheduler", [SAME.hr_scheduler, ...schedulerNames]);
     fill("hr_upscaler", [...latentModes, ...upscalers].map(x => x.name));
+    setChoices("upscaler_for_img2img", upscalers.map(x => x.name));
+    defaults = readForm();
+    showMode("txt2img");
+    showKind();
     restore();
-    showHiresSize();
-    $("hires").open = $("enable_hr").checked;
     countTokens();
     await Promise.all([loadCheckpoints(), loadCards(), loadSuggestLists(), loadTags(), api("sdapi/v1/options").then(setSuggestOptions)]);
 

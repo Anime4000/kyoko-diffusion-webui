@@ -2,7 +2,7 @@
 
 const fields = [];
 
-const readFile = file => new Promise((done, fail) => {
+export const readFile = file => new Promise((done, fail) => {
     const reader = new FileReader();
     reader.onload = () => done(reader.result);
     reader.onerror = () => fail(new Error(`${file.name} cannot be read`));

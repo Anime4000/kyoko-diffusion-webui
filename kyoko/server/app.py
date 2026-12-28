@@ -65,6 +65,14 @@ def create_app(service: Service, local_only: bool = True) -> FastAPI:
         images = [encode_image(image, options) for image in images] if request.send_images in (True, None) else []
         return {"images": images, "parameters": request.model_dump(), "info": info}
 
+    @app.post("/sdapi/v1/img2img", response_model=models.Img2ImgResponse)
+    def img2img(request: models.Img2ImgRequest):
+        images, info, options = service.img2img(request)
+        images = [encode_image(image, options) for image in images] if request.send_images in (True, None) else []
+        if not request.include_init_images:
+            request.init_images = request.mask = None
+        return {"images": images, "parameters": request.model_dump(), "info": info}
+
     @app.get("/sdapi/v1/progress", response_model=models.ProgressResponse)
     def progress(skip_current_image: bool = False):
         state, options = service.state, service.options

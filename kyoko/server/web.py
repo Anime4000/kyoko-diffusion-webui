@@ -121,6 +121,7 @@ PAGE_FIELDS = {
     "batch_size": int, "seed": int, "subseed": int, "subseed_strength": float, "seed_resize_from_w": int, "seed_resize_from_h": int,
     "enable_hr": bool, "denoising_strength": float, "hr_scale": float, "hr_upscaler": str, "hr_second_pass_steps": int, "hr_resize_x": int,
     "hr_resize_y": int, "hr_sampler_name": str, "hr_scheduler": str, "hr_prompt": str, "hr_negative_prompt": str,
+    "mask_blur": int, "inpainting_mask_invert": int, "inpainting_fill": int, "inpaint_full_res": int, "inpaint_full_res_padding": int,
 }
 NOT_SUPPORTED = {  # entries that change an image, and the value that does not
     "VAE": None, "VAE Encoder": "Full", "VAE Decoder": "Full", "Token merging ratio": None, "Tiling": None, "Face restoration": None,
@@ -130,7 +131,7 @@ NOT_SUPPORTED = {  # entries that change an image, and the value that does not
 
 
 def paste(text: str, service: Service) -> dict:
-    """What the page fills in for the text of an image."""
+    """What the page fills in for the text of an image. It takes the fields of the open tab."""
     values = parse_infotext(text)
     values = {**values, "Seed resize from-1": values.get("Seed resize from-2"), "Seed resize from-2": values.get("Seed resize from-1")}
     if "Steps" not in values:

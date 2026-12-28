@@ -54,10 +54,14 @@ def a1111_sampler(ref, kdiff, monkeypatch):
 
             def __init__(self, sampler):
                 self.calls = 0
+                self.mask = None
 
             def __call__(self, x, sigma, **kwargs):
                 self.calls += 1
-                return fake_denoised(x, sigma)
+                denoised = fake_denoised(x, sigma)
+                if self.mask is not None:  # as apply_blend(), which test_denoiser.py runs
+                    denoised = denoised * self.nmask + self.init_latent * self.mask
+                return denoised
 
         cls = ref.function("modules/sd_samplers_kdiffusion.py", "KDiffusionSampler", CFGDenoiserKDiffusion=Denoiser, **scope)
         sampler = cls(info.function, None)

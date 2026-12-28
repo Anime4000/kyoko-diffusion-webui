@@ -13,6 +13,7 @@ import time
 import types
 import urllib.error
 import urllib.request
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -21,7 +22,7 @@ import uvicorn
 from PIL import Image, ImageColor
 
 from conftest import A1111, REFS
-from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig, Img2ImgConfig
 from kyoko.engine import infotext, schedule
 from kyoko.engine.lora import LoraLibrary
 from kyoko.engine.pipeline import Monitor
@@ -43,25 +44,26 @@ def dataclass_fields(name):
             if isinstance(n, ast.AnnAssign) and not isinstance(n.value, ast.Call)}
 
 
-def test_request_fields(ref):
+@pytest.mark.parametrize("name,model", [("Txt2Img", models.Txt2ImgRequest), ("Img2Img", models.Img2ImgRequest)])
+def test_request_fields(ref, name, model):
     tree = ast.parse((A1111 / "modules/api/models.py").read_text(encoding="utf-8"))
     values = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
     hidden = ast.literal_eval(values["API_NOT_ALLOWED"])
-    expected = {**dataclass_fields("StableDiffusionProcessing"), **dataclass_fields("StableDiffusionProcessingTxt2Img")}
+    expected = {**dataclass_fields("StableDiffusionProcessing"), **dataclass_fields(f"StableDiffusionProcessing{name}")}
     # A1111 reads the class parents last, so the parent's default wins
     expected.update(dataclass_fields("StableDiffusionProcessing"))
     expected = {k: v for k, v in expected.items() if k not in hidden}
-    extra = values["StableDiffusionTxt2ImgProcessingAPI"].func.value.args[2]
+    extra = values[f"StableDiffusion{name}ProcessingAPI"].func.value.args[2]
     for item in extra.elts:
         item = {k.value: v for k, v in zip(item.keys, item.values)}
         expected[item["key"].value] = ast.literal_eval(item["default"])
-    assert {k: f.default for k, f in models.Txt2ImgRequest.model_fields.items()} == expected
+    assert {k: f.default for k, f in model.model_fields.items()} == expected
 
 
 def test_answer_fields(ref):
     tree = ast.parse((A1111 / "modules/api/models.py").read_text(encoding="utf-8"))
     theirs = {n.name: [x.target.id for x in n.body if isinstance(x, ast.AnnAssign)] for n in tree.body if isinstance(n, ast.ClassDef)}
-    for mine, name in [("Txt2ImgResponse", "TextToImageResponse")] + [(x, x) for x in (
+    for mine, name in [("Txt2ImgResponse", "TextToImageResponse"), ("Img2ImgResponse", "ImageToImageResponse")] + [(x, x) for x in (
             "PNGInfoRequest", "PNGInfoResponse", "ProgressResponse", "SamplerItem", "SchedulerItem", "SDModelItem", "UpscalerItem", "LatentUpscalerModeItem")]:
         assert list(getattr(models, mine).model_fields) == theirs[name], name
 
@@ -342,6 +344,65 @@ def test_hires(server, small):  # noqa: F811
     assert "Denoising strength: 0.5, Clip skip: 2, RNG: NV" in image.info["parameters"]
     assert "Hires upscale: 1.5, Hires steps: 2, Hires upscaler: Lanczos" in image.info["parameters"]
     assert json.loads(answer["info"])["denoising_strength"] == 0.5
+
+
+def as_text(image, kind="PNG", **options):
+    with io.BytesIO() as data:
+        image.save(data, kind, **options)
+        return base64.b64encode(data.getvalue()).decode()
+
+
+def test_img2img(server, small):  # noqa: F811
+    start, mask = Image.effect_noise((80, 100), 60).convert("RGB"), Image.new("L", (80, 100))
+    mask.paste(255, (20, 20, 50, 60))
+    request = {**{k: v for k, v in REQUEST.items() if k != "enable_hr"}, "init_images": [as_text(start)], "denoising_strength": 0.6}
+    settings = EngineSettings(CLIP_stop_at_last_layers=2, randn_source="NV")
+    config = GenerationConfig(prompt=REQUEST["prompt"], negative_prompt="bad", seed=5, steps=3, cfg_scale=6, width=64, height=96, sampler_name="Euler a")
+    for change, expected in [
+        ({}, Img2ImgConfig((start,), 0.6)),
+        ({"mask": as_text(mask), "mask_blur": 2, "inpainting_fill": 1, "inpaint_full_res": 0, "inpainting_mask_invert": 1, "resize_mode": 1},
+         Img2ImgConfig((start,), 0.6, 1, mask, 2, 2, inpainting_fill=1, inpaint_full_res=False, inpainting_mask_invert=True)),
+        ({"mask": "data:image/png;base64," + as_text(mask), "mask_blur_x": 0, "inpaint_full_res_padding": 4, "initial_noise_multiplier": 1.2},
+         Img2ImgConfig((start,), 0.6, 0, mask, 0, 4, inpaint_full_res_padding=4)),
+    ]:
+        status, answer = server.call("img2img", {**request, **change})
+        assert status == 200, answer
+        mine = small.generate(replace(config, img2img=expected), replace(settings, initial_noise_multiplier=change.get("initial_noise_multiplier", 1.0)))
+        image = open_image(answer["images"][0])
+        assert np.array_equal(image, mine.images[0]) and image.info["parameters"] == mine.infotexts[0]
+        assert answer["parameters"]["init_images"] is None and answer["parameters"]["mask"] is None and "include_init_images" not in answer["parameters"]
+    assert "Denoising strength: 0.6" in mine.infotexts[0] and "Inpaint area: Only masked" in mine.infotexts[0]
+
+    two = {**request, "init_images": [as_text(start)] * 2, "batch_size": 4, "save_images": True, "include_init_images": True}
+    answer = server.call("img2img", two)[1]
+    assert len(answer["images"]) == 3 and json.loads(answer["info"])["batch_size"] == 2 and len(answer["parameters"]["init_images"]) == 2
+    assert len(list((server.folder / "out/img2img-images").rglob("*.png"))) == 2
+    for change, code, text in (({"init_images": None}, 404, "Init image not found"), ({"init_images": ["???"]}, 500, "Invalid"),
+                               ({"init_images": []}, 500, "number of images"), ({"latent_mask": "x"}, 501, "latent_mask")):
+        status, answer = server.call("img2img", {**request, **change})
+        assert status == code and text in json.dumps(answer)
+
+
+def test_img2img_infotext():
+    """A1111 fills only the sampler and the seed."""
+    text = "a\nSteps: 9, Sampler: Euler a, Schedule type: Karras, CFG scale: 3, Seed: 1, Size: 64x64, Denoising strength: 0.4, Mask blur: 9"
+    request = models.Img2ImgRequest(infotext=text)
+    apply_infotext(request, options.Options())
+    assert (request.steps, request.sampler_name, request.scheduler, request.seed) == (9, "Euler a", "Karras", 1)
+    assert (request.prompt, request.width, request.cfg_scale, request.denoising_strength, request.mask_blur) == ("", 512, 7.0, 0.75, None)
+
+
+def test_decode_picture(ref):
+    from PIL import ImageOps
+    fix = ref.function("modules/images.py", "fix_image", ImageOps=ImageOps, fix_png_transparency=ref.function("modules/images.py", "fix_png_transparency"))
+    base = Image.effect_noise((30, 20), 60)
+    turned = Image.Exif()
+    turned[0x0112] = 6
+    palette = base.convert("P")
+    for text in (as_text(base.convert("RGB"), "JPEG", exif=turned), as_text(palette, transparency=bytes(range(256))), as_text(palette), as_text(base)):
+        mine, theirs = images.decode_picture(text), fix(open_image(text))
+        assert mine.mode == theirs.mode and np.array_equal(mine, theirs)
+    assert images.decode_picture(as_text(base.convert("RGB"), "JPEG", exif=turned)).size == (20, 30)
 
 
 def test_info_has_the_entries_of_a1111(server):

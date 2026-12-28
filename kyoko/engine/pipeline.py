@@ -1,4 +1,4 @@
-"""txt2img with Hires fix: prompts to images.
+"""txt2img with Hires fix, img2img and inpainting: prompts and images to images.
 
 Ported from AUTOMATIC1111/stable-diffusion-webui modules/processing.py, sd_samplers_common.py,
 devices.py (AGPL-3.0).
@@ -21,7 +21,8 @@ from kyoko.engine import lora
 from kyoko.engine.checkpoint import SDXLModel, load_checkpoint
 from kyoko.engine.denoiser import CFGDenoiser, ModelDenoiser, UNetRunner, autocast
 from kyoko.engine.hashes import file_sha256
-from kyoko.engine.infotext import create_infotext, hires_params, model_params, sampling_params
+from kyoko.engine.img2img import Prepared, apply_overlay, latent_mask, prepare
+from kyoko.engine.infotext import create_infotext, hires_params, model_params, number, sampling_params
 from kyoko.engine.rng import ImageRNG
 from kyoko.engine.samplers import img2img_steps, sample, sample_img2img
 from kyoko.engine.schedule import SAMPLERS_MAP, SCHEDULERS_MAP, DiscreteSchedule, get_sigmas, model_alphas_cumprod
@@ -157,6 +158,18 @@ def check_config(config: GenerationConfig):
             raise GenerationError("denoising_strength must be between 0 and 1.")
         if h.steps < 0:
             raise GenerationError("Hires fix: steps must not be negative.")
+    if config.img2img:
+        i = config.img2img
+        if config.hires:
+            raise GenerationError("Hires fix is only for txt2img.")
+        if not 0 <= i.denoising_strength <= 1:
+            raise GenerationError("denoising_strength must be between 0 and 1.")
+        if not 1 <= len(i.images) <= config.batch_size:
+            raise GenerationError(f"bad number of images passed: {len(i.images)}; expecting {config.batch_size} or less")
+        if i.resize_mode not in range(4) or i.inpainting_fill not in range(4):
+            raise GenerationError("resize_mode and inpainting_fill must be 0, 1, 2 or 3.")
+        if min(i.mask_blur_x, i.mask_blur_y, i.inpaint_full_res_padding) < 0:
+            raise GenerationError("mask_blur and inpaint_full_res_padding must not be negative.")
 
 
 class Pipeline:
@@ -311,7 +324,7 @@ class Pipeline:
         return cond, uncond, {**info, **encode_info}
 
     def _sample(self, run: _Run, config: GenerationConfig, cond, uncond, rng: ImageRNG, start=None, strength=None, fixed_steps=False,
-                prefix=""):
+                prefix="", blend=None):
         """start, strength: for img2img, the latent and the denoising strength. Returns (latents, entries for the PNG text).
         After an interrupt the latents are the last preview."""
         c, settings, record, monitor = config, run.settings, run.record, run.monitor
@@ -328,7 +341,7 @@ class Pipeline:
             return out
 
         denoiser = CFGDenoiser(ModelDenoiser(unet, schedule, self.model.v_prediction), cond, uncond, c.cfg_scale,
-                               settings, sampler.total_steps(steps[1]), run.empty_prompt)
+                               settings, sampler.total_steps(steps[1]), run.empty_prompt, blend)
         last = start
 
         def guided(x, sigma):
@@ -349,7 +362,10 @@ class Pipeline:
             if start is None:
                 latents = sample(guided, rng, sigmas, sampler, settings, step)
             else:
-                latents = sample_img2img(guided, start, rng.next(), rng, sigmas, steps, sampler, settings, step)
+                noise = rng.next()
+                if not prefix and settings.initial_noise_multiplier != 1.0:
+                    noise *= settings.initial_noise_multiplier
+                latents = sample_img2img(guided, start, noise, rng, sigmas, steps, sampler, settings, step)
         except _Interrupted:
             latents = last
         record(prefix + "latent", latents)
@@ -384,18 +400,54 @@ class Pipeline:
         latents, sampling_info = self._sample(run, c, cond, uncond, new_rng(start.shape[1:]), start, h.denoising_strength, True, "hires_")
         return latents, {**info, **sampling_info}
 
-    # --- txt2img ----------------------------------------------------------------------------------
+    def _img2img(self, run: _Run, config: GenerationConfig, prepared: Prepared, cond, uncond, rng: ImageRNG, first_seeds):
+        """Returns (latents, entries for the PNG text).
+
+        A1111 takes the noise of the VAE encoder from the global generator, so its result depends on what ran before.
+        Here it is seeded for each image. That is what A1111 gives when it runs the same request twice."""
+        i, settings = config.img2img, run.settings
+        start = torch.cat([self.encode(image[None], torch.Generator().manual_seed(int(seed)))
+                           for image, seed in zip(prepared.images, rng.seeds)])
+        if i.resize_mode == 3:
+            start = torch.nn.functional.interpolate(start, size=(config.height // 8, config.width // 8), mode="bilinear")
+        blend = None
+        if prepared.mask is not None:
+            keep, change = latent_mask(prepared.mask, start, i.mask_round, self.dtype)
+            if i.inpainting_fill == 2:  # the same noise in every batch
+                start = start * keep + ImageRNG(start.shape[1:], first_seeds, settings, self.device).next() * change
+            elif i.inpainting_fill == 3:
+                start = start * keep
+
+            def blend(latents):
+                return latents * change + start * keep
+
+        run.record("start", start)
+        latents, info = self._sample(run, config, cond, uncond, rng, start, i.denoising_strength, settings.img2img_fix_steps, blend=blend)
+        if settings.initial_noise_multiplier != 1.0:
+            info = {"Noise multiplier": settings.initial_noise_multiplier, **info}
+        return blend(latents) if blend else latents, info
+
+    # --- requests ---------------------------------------------------------------------------------
 
     @torch.no_grad()
-    def txt2img(self, config: GenerationConfig, settings: EngineSettings = EngineSettings(),
+    def generate(self, config: GenerationConfig, settings: EngineSettings = EngineSettings(),
                 monitor: Monitor = Monitor(), record: Callable = _nothing, use_loras: bool = True) -> Result:
         """record(name, value) gets every stage of every batch. After an interrupt the result holds the
         images finished so far and the last preview of the current batch. Its seeds are those of the whole
         request. use_loras=False removes the LoRA tags from the prompt and does nothing else with them."""
         check_config(config)
-        c = config
+        try:
+            return self._generate(config, settings, monitor, record, use_loras)
+        except UpscaleError as error:
+            raise GenerationError(str(error)) from error
+
+    txt2img = generate
+
+    def _generate(self, c: GenerationConfig, settings, monitor, record, use_loras) -> Result:
         if c.hires and c.hires.upscaler not in (None, *LATENT_MODES, *self.upscalers.items):
             raise GenerationError(f"could not find upscaler named {c.hires.upscaler}")
+        if c.img2img and settings.upscaler_for_img2img not in (None, *self.upscalers.items):
+            raise GenerationError(f"could not find upscaler named {settings.upscaler_for_img2img}")
         seed, subseed = (random.randrange(4294967294) if s == -1 else int(s) for s in (c.seed, c.subseed))
         # with a variation, all images share the seed and differ in the variation seed
         total = range(c.batch_size * c.n_iter)
@@ -403,6 +455,11 @@ class Pipeline:
 
         with tf32():
             run = _Run(settings, monitor, record, use_loras, self._get_empty_prompt(settings), result.warnings)
+            prepared = None
+            if c.img2img:
+                prepared = prepare(c, settings, self.upscalers, monitor.interrupted)
+                run.warn(prepared.warnings)
+                c = replace(c, batch_size=len(prepared.images))  # with fewer images than batch_size
             for n in range(c.n_iter):
                 if monitor.interrupted():
                     break
@@ -420,17 +477,21 @@ class Pipeline:
                 cond, uncond, prompt_info = self._prompts(run, c)
                 record("cond", cond)
                 record("uncond", uncond)
-                latents, sampling_info = self._sample(run, c, cond, uncond, new_rng())
+                if prepared:
+                    info = {"Denoising strength": number(c.img2img.denoising_strength), **prepared.infotext}
+                    latents, sampling_info = self._img2img(run, c, prepared, cond, uncond, new_rng(), result.seeds[:c.batch_size])
+                else:
+                    latents, sampling_info = self._sample(run, c, cond, uncond, new_rng())
                 info = {**info, **prompt_info, **model_params(settings, self.model.ztsnr), **sampling_info}
 
                 if c.hires and not monitor.interrupted():
-                    try:
-                        latents, more = self._hires(run, c, latents, seeds, new_rng)
-                    except UpscaleError as error:
-                        raise GenerationError(str(error)) from error
+                    latents, more = self._hires(run, c, latents, seeds, new_rng)
                     info = add_second_pass(info, more)
 
                 images = to_images(self.decode(latents))
+                if prepared and prepared.overlays and settings.overlay_inpaint:
+                    images = [apply_overlay(image, prepared.paste_to, overlay, settings, self.upscalers)
+                              for image, overlay in zip(images, prepared.overlays)]
                 monitor.pass_done()
                 record("images", images)
 

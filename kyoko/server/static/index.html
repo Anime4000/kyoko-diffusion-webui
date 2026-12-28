@@ -17,12 +17,13 @@
 </header>
 
 <div class="tabs" role="tablist" aria-label="Pages">
-  <button role="tab" id="tab_txt2img" aria-controls="page_txt2img">txt2img</button>
+  <button role="tab" id="tab_txt2img" aria-controls="page_generate">txt2img</button>
+  <button role="tab" id="tab_img2img" aria-controls="page_generate">img2img</button>
   <button role="tab" id="tab_pnginfo" aria-controls="page_pnginfo">PNG Info</button>
   <button role="tab" id="tab_settings" aria-controls="page_settings">Settings</button>
 </div>
 
-<main id="page_txt2img" role="tabpanel" aria-labelledby="tab_txt2img">
+<main id="page_generate" role="tabpanel" aria-labelledby="tab_txt2img">
   <section id="toprow">
     <div id="prompts">
       <div class="prompt">
@@ -44,25 +45,53 @@
     </div>
   </section>
 
-  <div class="tabs" role="tablist" aria-label="txt2img">
+  <div class="tabs" role="tablist" aria-label="Generation and LoRA">
     <button role="tab" id="tab_generation" aria-controls="page_generation">Generation</button>
     <button role="tab" id="tab_lora" aria-controls="page_lora">Lora</button>
   </div>
 
   <div id="page_generation" role="tabpanel" aria-labelledby="tab_generation">
     <form id="settings" autocomplete="off">
+      <div class="panel stack img2img" id="init">
+        <div class="choices" role="radiogroup" aria-label="Kind of img2img">
+          <label><input type="radio" name="kind" value="img2img" checked> img2img</label>
+          <label><input type="radio" name="kind" value="inpaint"> Inpaint</label>
+          <label><input type="radio" name="kind" value="upload"> Inpaint upload</label>
+        </div>
+        <div class="image-field" id="init_image" data-label="Image for img2img"></div>
+        <div id="mask_draw" class="columns" hidden>
+          <div class="slider" data-id="brush" data-label="Brush size" data-min="1" data-max="400" data-step="1" data-value="60"></div>
+          <div class="row" id="mask_tools"></div>
+        </div>
+        <div class="image-field" id="mask_image" data-label="Mask" hidden></div>
+        <div>
+          <label class="field" for="resize_mode">Resize mode</label>
+          <select id="resize_mode"><option value="0">Just resize</option><option value="1">Crop and resize</option><option value="2">Resize and fill</option><option value="3">Just resize (latent upscale)</option></select>
+        </div>
+        <div id="inpaint" class="stack" hidden>
+          <div class="columns">
+            <div class="slider" data-id="mask_blur" data-label="Mask blur" data-min="0" data-max="64" data-step="1" data-value="4"></div>
+            <div><label class="field" for="inpainting_mask_invert">Mask mode</label><select id="inpainting_mask_invert"><option value="0">Inpaint masked</option><option value="1">Inpaint not masked</option></select></div>
+          </div>
+          <div class="columns three">
+            <div><label class="field" for="inpainting_fill">Masked content</label><select id="inpainting_fill"><option value="0">fill</option><option value="1" selected>original</option><option value="2">latent noise</option><option value="3">latent nothing</option></select></div>
+            <div><label class="field" for="inpaint_full_res">Inpaint area</label><select id="inpaint_full_res"><option value="0">Whole picture</option><option value="1">Only masked</option></select></div>
+            <div class="slider" data-id="inpaint_full_res_padding" data-label="Only masked padding, pixels" data-min="0" data-max="256" data-step="4" data-value="32"></div>
+          </div>
+        </div>
+      </div>
       <div class="panel columns three">
         <div><label class="field" for="sampler_name">Sampling method</label><select id="sampler_name"></select></div>
         <div><label class="field" for="scheduler">Schedule type</label><select id="scheduler"></select></div>
         <div class="slider" data-id="steps" data-label="Sampling steps" data-min="1" data-max="150" data-step="1" data-value="20"></div>
       </div>
-      <details class="panel" id="hires">
+      <details class="panel txt2img" id="hires">
         <summary><label class="check"><input type="checkbox" id="enable_hr"> Hires. fix</label> <span id="hires_size"></span></summary>
         <div class="stack">
           <div class="columns three">
             <div><label class="field" for="hr_upscaler">Upscaler</label><select id="hr_upscaler"></select></div>
             <div class="slider" data-id="hr_second_pass_steps" data-label="Hires steps" data-min="0" data-max="150" data-step="1" data-value="0"></div>
-            <div class="slider" data-id="denoising_strength" data-label="Denoising strength" data-min="0" data-max="1" data-step="0.01" data-value="0.7"></div>
+            <div id="denoising_txt2img"><div class="slider" data-id="denoising_strength" data-label="Denoising strength" data-min="0" data-max="1" data-step="0.01" data-value="0.7"></div></div>
           </div>
           <div class="columns three">
             <div class="slider" data-id="hr_scale" data-label="Upscale by" data-min="1" data-max="4" data-step="0.05" data-value="2"></div>
@@ -79,19 +108,30 @@
           </div>
         </div>
       </details>
+      <div class="panel img2img" id="resize_by">
+        <div class="columns">
+          <div><label class="field" for="size_mode">Size</label><select id="size_mode"><option value="to">Resize to</option><option value="by">Resize by</option></select></div>
+          <div class="slider" data-id="scale_by" data-label="Scale" data-min="0.05" data-max="4" data-step="0.05" data-value="1"></div>
+        </div>
+        <span id="scaled_size"></span>
+      </div>
       <div class="panel size">
-        <div>
+        <div id="size_fields">
           <div class="slider" data-id="width" data-label="Width" data-min="64" data-max="2048" data-step="8" data-value="1024"></div>
           <div class="slider" data-id="height" data-label="Height" data-min="64" data-max="2048" data-step="8" data-value="1024"></div>
         </div>
-        <button type="button" class="tool" id="switch_size" title="Switch width/height" aria-label="Switch width and height">⇅</button>
+        <div>
+          <button type="button" class="tool" id="switch_size" title="Switch width/height" aria-label="Switch width and height">⇅</button>
+          <button type="button" class="tool img2img" id="detect_size" title="Auto detect size from img2img" aria-label="Take the size of the image">📐</button>
+        </div>
         <div>
           <div class="slider" data-id="n_iter" data-label="Batch count" data-min="1" data-max="100" data-step="1" data-value="1"></div>
           <div class="slider" data-id="batch_size" data-label="Batch size" data-min="1" data-max="8" data-step="1" data-value="1"></div>
         </div>
       </div>
-      <div class="panel">
+      <div class="panel cfg">
         <div class="slider" data-id="cfg_scale" data-label="CFG Scale" data-min="1" data-max="30" data-step="0.5" data-value="7"></div>
+        <div id="denoising_img2img" class="img2img"></div>
       </div>
       <div class="panel">
         <label class="field" for="seed">Seed</label>
@@ -131,7 +171,7 @@
         <button type="button" id="stage" disabled aria-label="Show full size"><img id="image" alt="" hidden><span id="empty">Images appear here</span></button>
         <div id="thumbnails" role="group" aria-label="All images"></div>
       </div>
-      <div class="row"><a id="download" class="button" hidden>💾 Save as</a></div>
+      <div class="row"><a id="download" class="button" hidden>💾 Save as</a><span id="send" class="row" hidden><button type="button" id="send_img2img">🖼️ Send to img2img</button><button type="button" id="send_inpaint">🎨 Send to inpaint</button></span></div>
       <div id="message" role="alert" hidden></div>
       <div id="infotext" class="panel" hidden></div>
       <div id="time"></div>
@@ -159,7 +199,7 @@
   <div id="pnginfo_columns">
     <div class="image-field" id="pnginfo_image" data-label="Image"></div>
     <div id="pnginfo">
-      <div class="row"><button class="primary" id="send_txt2img" disabled>Send to txt2img</button></div>
+      <div class="row"><button class="primary" id="send_txt2img" disabled>Send to txt2img</button><button id="pnginfo_img2img" disabled>Send to img2img</button><button id="pnginfo_inpaint" disabled>Send to inpaint</button></div>
       <div id="pnginfo_message" role="status"></div>
       <div id="pnginfo_entries"></div>
     </div>

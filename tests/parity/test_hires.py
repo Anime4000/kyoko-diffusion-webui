@@ -263,7 +263,7 @@ def a1111_txt2img(ref, sgm, a1111_images, a1111_sampler, small, monkeypatch):  #
 
     model = types.SimpleNamespace(first_stage_model=vae, encode_first_stage=encode_first_stage, get_first_stage_encoding=lambda x: x, sd_checkpoint_info=None)
     cpu = torch.device("cpu")
-    devices = types.SimpleNamespace(torch_gc=lambda: None, autocast=contextlib.nullcontext, cpu=cpu, dtype_vae=torch.float32, test_for_nans=lambda x, y: None)
+    devices = types.SimpleNamespace(torch_gc=lambda: None, autocast=contextlib.nullcontext, cpu=cpu, dtype=torch.float32, dtype_vae=torch.float32, test_for_nans=lambda x, y: None)
     state = types.SimpleNamespace(interrupted=False, nextjob=lambda: None, processing_has_refined_job_count=True)
     shared = types.SimpleNamespace(opts=ref.opts, state=state, device=cpu, sd_model=model,
                                    latent_upscale_modes=upscale.LATENT_MODES, latent_upscale_default_mode="Latent",
@@ -284,13 +284,7 @@ def a1111_txt2img(ref, sgm, a1111_images, a1111_sampler, small, monkeypatch):  #
                                         apply_token_merging=lambda model, ratio: None))
     cls = ref.function("modules/processing.py", "StableDiffusionProcessingTxt2Img", **scope)
 
-    def run(c, settings, init_only=False):
-        ref.reset(no_dpmpp_sde_batch_determinism=False, img2img_fix_steps=False, inpainting_mask_weight=1.0, sd_vae_encode_method="Full",
-                  use_old_hires_fix_width_height=False, enable_upscale_progressbar=False, persistent_cond_cache=True, **settings)
-        h = c.hires
-        p = cls(**{name: getattr(c, name) for name in Processing.__dataclass_fields__ if hasattr(c, name)}, enable_hr=True,
-                denoising_strength=h.denoising_strength, hr_scale=h.scale, hr_upscaler=h.upscaler, hr_second_pass_steps=h.steps, hr_resize_x=h.resize_x,
-                hr_resize_y=h.resize_y, hr_sampler_name=h.sampler_name, hr_scheduler=h.scheduler, hr_prompt=h.prompt, hr_negative_prompt=h.negative_prompt)
+    def start(p, c):
         for name in ("s_churn", "s_tmin", "s_noise"):
             setattr(p, name, getattr(ref.opts, name))
         p.s_tmax = ref.opts.s_tmax or float("inf")
@@ -299,15 +293,29 @@ def a1111_txt2img(ref, sgm, a1111_images, a1111_sampler, small, monkeypatch):  #
         p.seeds = p.all_seeds = [c.seed + (i if c.subseed_strength == 0 else 0) for i in range(c.batch_size)]
         p.subseeds = p.all_subseeds = [c.subseed + i for i in range(c.batch_size)]
         p.init(p.all_prompts, p.all_seeds, p.all_subseeds)
+
+    def new_rng(p, c):
+        return ref.rng.ImageRNG((4, c.height // 8, c.width // 8), p.seeds, subseeds=p.subseeds, subseed_strength=c.subseed_strength,
+                                seed_resize_from_h=c.seed_resize_from_h, seed_resize_from_w=c.seed_resize_from_w)
+
+    def run(c, settings, init_only=False):
+        ref.reset(no_dpmpp_sde_batch_determinism=False, img2img_fix_steps=False, inpainting_mask_weight=1.0, sd_vae_encode_method="Full",
+                  use_old_hires_fix_width_height=False, enable_upscale_progressbar=False, persistent_cond_cache=True, **settings)
+        h = c.hires
+        p = cls(**{name: getattr(c, name) for name in Processing.__dataclass_fields__ if hasattr(c, name)}, enable_hr=True,
+                denoising_strength=h.denoising_strength, hr_scale=h.scale, hr_upscaler=h.upscaler, hr_second_pass_steps=h.steps, hr_resize_x=h.resize_x,
+                hr_resize_y=h.resize_y, hr_sampler_name=h.sampler_name, hr_scheduler=h.scheduler, hr_prompt=h.prompt, hr_negative_prompt=h.negative_prompt)
+        start(p, c)
         if init_only:
             return None, p
-        p.rng = ref.rng.ImageRNG((4, c.height // 8, c.width // 8), p.seeds, subseeds=p.subseeds, subseed_strength=c.subseed_strength,
-                                 seed_resize_from_h=c.seed_resize_from_h, seed_resize_from_w=c.seed_resize_from_w)
+        p.rng = new_rng(p, c)
         p.hr_prompts, p.hr_negative_prompts = p.all_hr_prompts, p.all_hr_negative_prompts
         p.firstpass_steps = schedule.SAMPLERS_MAP[c.sampler_name].total_steps(c.steps)
         with torch.no_grad():
             return p.sample(None, None, p.seeds, p.subseeds, p.subseed_strength, p.all_prompts), p
 
+    # test_img2img.py uses the same parts
+    run.scope, run.fields, run.start, run.new_rng, run.model, run.decode = scope, Processing.__dataclass_fields__, start, new_rng, model, decode
     return run
 
 
@@ -316,13 +324,13 @@ class FakeDenoiser:
 
     made = []
 
-    def __init__(self, model, cond, uncond, cfg_scale, settings, total_steps, empty_prompt):
-        self.last_cond, self.infotext = None, {}
+    def __init__(self, model, cond, uncond, cfg_scale, settings, total_steps, empty_prompt, blend=None):
+        self.last_cond, self.infotext, self.blend = None, {}, blend
         self.made.append((cfg_scale, total_steps))
 
     def __call__(self, x, sigma):
         self.last_cond = fake_denoised(x, sigma)
-        return self.last_cond
+        return self.blend(self.last_cond) if self.blend else self.last_cond
 
 
 BASE = GenerationConfig(prompt="a [b:c:0.5]", negative_prompt="n", width=64, height=96, steps=6, seed=5, subseed=9, batch_size=2)

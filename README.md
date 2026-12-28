@@ -3,7 +3,7 @@
 SDXL image generator with an A1111-style web UI and its own engine.
 Target: the same image as A1111 for the same prompt, seed and settings.
 
-Status: early development. txt2img works in the web UI, over an A1111-style HTTP API and from the command line.
+Status: early development. txt2img and img2img work in the web UI, over an A1111-style HTTP API and from the command line.
 
 | Part | State |
 |---|---|
@@ -11,10 +11,11 @@ Status: early development. txt2img works in the web UI, over an A1111-style HTTP
 | Noise and sigma schedules | Done, matches A1111 |
 | UNet, VAE, text encoders, samplers, LoRA | Done, each part matches A1111 |
 | Whole images compared with a running A1111 | Planned |
-| HTTP API: txt2img, progress, interrupt, options, lists, PNG info | Done |
+| HTTP API: txt2img, img2img, progress, interrupt, options, lists, PNG info | Done |
 | Hires fix with latent and ESRGAN upscalers | Done, matches A1111 |
-| Web UI: txt2img, LoRA cards, tag complete, PNG Info, settings | Done |
-| img2img, inpaint | Planned |
+| img2img and inpaint | Done, matches A1111 |
+| Web UI: txt2img, img2img, LoRA cards, tag complete, PNG Info, settings | Done |
+| Ultimate Upscale, dynamic thresholding | Planned |
 
 ## Use
 
@@ -43,9 +44,16 @@ LoRAs that say they are for another model are hidden.
 Only models with the ESRGAN network work (`.pth`): ESRGAN, Remacri, UltraSharp, R-ESRGAN 4x+ and the like. Not DAT, SwinIR, SCUNet or R-ESRGAN General.
 The command line has `--hires 1.5`, `--hires-upscaler`, `--hires-steps` and `--denoising-strength`.
 
+### img2img and inpaint
+
+The buttons under an image send it to img2img or inpaint. Draw over the part to change, or upload a mask: white changes, black stays.
+The command line has `--init-image`, `--mask`, `--mask-blur`, `--mask-content`, `--only-masked` and `--resize-mode`.
+
+Not included: sketch, inpaint sketch, batch from a folder, color correction and models made for inpainting.
+
 ### Settings from an image
 
-PNG Info shows the text stored in an image. "Send to txt2img" fills in its settings. The ↙️ button does the same with a text in the prompt field,
+PNG Info shows the text stored in an image. "Send to txt2img", "Send to img2img" and "Send to inpaint" fill in its settings. The ↙️ button does the same with a text in the prompt field,
 or with the last generation if the field is empty. Options that differ from the current ones appear under "Override settings".
 The checkpoint is not changed; a message says if the image was made with another one.
 
@@ -60,6 +68,7 @@ Differences from A1111:
 
 - The random number source is `CPU`, so that a seed gives the same noise on every computer. A1111 starts with `GPU`. A PNG without an `RNG` entry was made with `GPU`, and is read that way.
 - Hires fix with another checkpoint, refiner, tiling, face restoration, scripts and samplers that are not in `/sdapi/v1/samplers` give an error, not a different image.
+- img2img gives the same image each time. In A1111 the first run after a different image can differ slightly, because the noise of its VAE encoder is not seeded.
 - Styles and options that are not supported are ignored. `info` then has a `warnings` entry.
 - `sd-models` lists SDXL safetensors files only.
 - The preview is 1/8 of the image size.

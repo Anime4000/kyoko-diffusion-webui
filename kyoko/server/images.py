@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 import torch
-from PIL import Image, ImageColor, PngImagePlugin
+from PIL import Image, ImageColor, ImageOps, PngImagePlugin
 
 from kyoko.engine.infotext import exif_with
 
@@ -35,6 +35,14 @@ def decode_image(text: str) -> Image.Image:
         return image
     except Exception as error:
         raise ImageError("Invalid encoded image") from error
+
+
+def decode_picture(text: str) -> Image.Image:
+    """As it is meant to be seen: turned as a camera says, and with the transparent color of a PNG."""
+    image = ImageOps.exif_transpose(decode_image(text))
+    if image.mode in ("RGB", "P") and isinstance(image.info.get("transparency"), bytes):
+        image = image.convert("RGBA")
+    return image
 
 
 def write_image(image: Image.Image, target, options):

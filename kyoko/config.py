@@ -6,6 +6,10 @@ Field names and defaults match A1111 `modules/shared_options.py`, except `randn_
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,10 @@ class EngineSettings:
 
     # img2img and Hires fix
     img2img_extra_noise: float = 0.0
+    img2img_fix_steps: bool = False  # do exactly `steps`. Hires fix always does
+    initial_noise_multiplier: float = 1.0
+    img2img_background_color: str = "#ffffff"  # behind transparent images
+    overlay_inpaint: bool = True  # put the original over the parts that are not masked
 
     # upscalers
     upscaler_for_img2img: str | None = None
@@ -77,8 +85,25 @@ class HiresConfig:
 
 
 @dataclass(frozen=True)
+class Img2ImgConfig:
+    """Images to start from. With a mask only the white part of it changes."""
+
+    images: tuple[Image, ...]  # one for the whole batch, or one for each image of the batch
+    denoising_strength: float = 0.75
+    resize_mode: int = 0  # 0 just resize, 1 crop and resize, 2 resize and fill, 3 just resize (latent)
+    mask: Image | None = None
+    mask_blur_x: int = 4
+    mask_blur_y: int = 4
+    mask_round: bool = True  # False: soft edges in the latent too
+    inpainting_fill: int = 0  # start from: 0 colors around the mask, 1 the original, 2 latent noise, 3 latent nothing
+    inpaint_full_res: bool = True  # generate only the area around the mask, at the full size
+    inpaint_full_res_padding: int = 0
+    inpainting_mask_invert: bool = False
+
+
+@dataclass(frozen=True)
 class GenerationConfig:
-    """One txt2img request. Sampler and scheduler use A1111 display names."""
+    """One request: txt2img, or img2img if `img2img` is set. Sampler and scheduler use A1111 display names."""
 
     prompt: str = ""
     negative_prompt: str = ""
@@ -96,3 +121,4 @@ class GenerationConfig:
     batch_size: int = 1
     n_iter: int = 1
     hires: HiresConfig | None = None
+    img2img: Img2ImgConfig | None = None

@@ -68,10 +68,11 @@ class CFGDenoiser:
     cond: parser.get_multicond_learned_conditioning(), uncond: parser.get_learned_conditioning().
     total_steps: SamplerInfo.total_steps(steps).
     empty_prompt: crossattn of "", only needed for settings.pad_cond_uncond.
+    blend: for inpainting, puts the original latent into the denoised one where it must not change.
     """
 
     def __init__(self, model, cond, uncond, cfg_scale: float, settings: EngineSettings, total_steps: int,
-                 empty_prompt: torch.Tensor | None = None):
+                 empty_prompt: torch.Tensor | None = None, blend=None):
         self.model = model
         self.cond = cond
         self.uncond = uncond
@@ -79,6 +80,7 @@ class CFGDenoiser:
         self.settings = settings
         self.total_steps = total_steps
         self.empty_prompt = empty_prompt
+        self.blend = blend
         self.step = 0
         self.last_cond = None  # denoised without guidance: A1111 shows it as the preview and returns it on interrupt
         self.infotext: dict[str, object] = {}
@@ -165,5 +167,7 @@ class CFGDenoiser:
             for index, weight in conds:
                 denoised[i] += (out[index] - out_uncond[i]) * (weight * scale)
 
+        if self.blend:
+            denoised = self.blend(denoised)
         self.step += 1
         return denoised
