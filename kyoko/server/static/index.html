@@ -159,6 +159,56 @@
           </div>
         </div>
       </div>
+      <details class="panel" id="threshold">
+        <summary><label class="check"><input type="checkbox" id="dt_enabled"> Dynamic Thresholding (CFG Scale Fix)</label></summary>
+        <div class="stack">
+          <div class="slider" data-id="dt_mimic_scale" data-label="Mimic CFG Scale" data-min="1" data-max="30" data-step="0.5" data-value="7"></div>
+          <div class="columns">
+            <div class="slider" data-id="dt_threshold_percentile" data-label="Top percentile of latents to clamp" data-min="90" data-max="100" data-step="0.05" data-value="100"></div>
+            <div class="slider" data-id="dt_interpolate_phi" data-label="Interpolate Phi" data-min="0" data-max="1" data-step="0.01" data-value="1"></div>
+            <div><label class="field" for="dt_mimic_mode">Mimic Scale Scheduler</label><select id="dt_mimic_mode"><option value="Constant">Constant</option><option value="Linear Down">Linear Down</option><option value="Cosine Down">Cosine Down</option><option value="Half Cosine Down">Half Cosine Down</option><option value="Linear Up">Linear Up</option><option value="Cosine Up">Cosine Up</option><option value="Half Cosine Up">Half Cosine Up</option><option value="Power Up">Power Up</option><option value="Power Down">Power Down</option><option value="Linear Repeating">Linear Repeating</option><option value="Cosine Repeating">Cosine Repeating</option><option value="Sawtooth">Sawtooth</option></select></div>
+            <div><label class="field" for="dt_cfg_mode">CFG Scale Scheduler</label><select id="dt_cfg_mode"><option value="Constant">Constant</option><option value="Linear Down">Linear Down</option><option value="Cosine Down">Cosine Down</option><option value="Half Cosine Down">Half Cosine Down</option><option value="Linear Up">Linear Up</option><option value="Cosine Up">Cosine Up</option><option value="Half Cosine Up">Half Cosine Up</option><option value="Power Up">Power Up</option><option value="Power Down">Power Down</option><option value="Linear Repeating">Linear Repeating</option><option value="Cosine Repeating">Cosine Repeating</option><option value="Sawtooth">Sawtooth</option></select></div>
+            <div class="slider" data-id="dt_mimic_scale_min" data-label="Minimum of the Mimic Scale Scheduler" data-min="0" data-max="30" data-step="0.5" data-value="0"></div>
+            <div class="slider" data-id="dt_cfg_scale_min" data-label="Minimum of the CFG Scale Scheduler" data-min="0" data-max="30" data-step="0.5" data-value="0"></div>
+          </div>
+          <div class="slider" data-id="dt_sched_val" data-label="Scheduler value: power, or repeats per image" data-min="0" data-max="40" data-step="0.5" data-value="4"></div>
+          <div class="columns">
+            <div><label class="field" for="dt_scaling_startpoint">Scaling Startpoint</label><select id="dt_scaling_startpoint"><option value="ZERO">ZERO</option><option value="MEAN" selected>MEAN</option></select></div>
+            <div><label class="field" for="dt_variability_measure">Variability Measure</label><select id="dt_variability_measure"><option value="STD">STD</option><option value="AD" selected>AD</option></select></div>
+          </div>
+          <label class="check"><input type="checkbox" id="dt_separate_feature_channels" checked> Separate Feature Channels</label>
+        </div>
+      </details>
+      <details class="panel img2img" id="ultimate">
+        <summary><label class="check"><input type="checkbox" id="us_enabled"> Ultimate SD upscale</label> <span id="ultimate_size"></span></summary>
+        <div class="stack">
+          <div class="columns">
+            <div><label class="field" for="us_target_size_type">Target size type</label><select id="us_target_size_type"><option value="0">From img2img settings</option><option value="1">Custom size</option><option value="2">Scale from image size</option></select></div>
+            <div class="slider" data-id="us_custom_scale" data-label="Scale" data-min="1" data-max="16" data-step="0.01" data-value="2"></div>
+            <div class="slider" data-id="us_custom_width" data-label="Custom width" data-min="64" data-max="8192" data-step="64" data-value="2048"></div>
+            <div class="slider" data-id="us_custom_height" data-label="Custom height" data-min="64" data-max="8192" data-step="64" data-value="2048"></div>
+          </div>
+          <div class="columns">
+            <div><label class="field" for="us_upscaler">Upscaler</label><select id="us_upscaler"></select></div>
+            <div><label class="field" for="us_redraw_mode">Redraw type</label><select id="us_redraw_mode"><option value="0">Linear</option><option value="1">Chess</option><option value="2">None</option></select></div>
+            <div class="slider" data-id="us_tile_width" data-label="Tile width" data-min="0" data-max="2048" data-step="64" data-value="1024"></div>
+            <div class="slider" data-id="us_tile_height" data-label="Tile height, 0 as the width" data-min="0" data-max="2048" data-step="64" data-value="0"></div>
+            <div class="slider" data-id="us_mask_blur" data-label="Mask blur" data-min="0" data-max="64" data-step="1" data-value="8"></div>
+            <div class="slider" data-id="us_padding" data-label="Padding" data-min="0" data-max="512" data-step="1" data-value="32"></div>
+          </div>
+          <div class="columns">
+            <div><label class="field" for="us_seams_fix_type">Seams fix</label><select id="us_seams_fix_type"><option value="0">None</option><option value="1">Band pass</option><option value="2">Half tile offset pass</option><option value="3">Half tile offset pass + intersections</option></select></div>
+            <div class="slider" data-id="us_seams_fix_denoise" data-label="Seams fix denoise" data-min="0" data-max="1" data-step="0.01" data-value="0.35"></div>
+            <div class="slider" data-id="us_seams_fix_width" data-label="Seams fix width" data-min="0" data-max="128" data-step="1" data-value="64"></div>
+            <div class="slider" data-id="us_seams_fix_mask_blur" data-label="Seams fix mask blur" data-min="0" data-max="64" data-step="1" data-value="4"></div>
+            <div class="slider" data-id="us_seams_fix_padding" data-label="Seams fix padding" data-min="0" data-max="128" data-step="1" data-value="16"></div>
+          </div>
+          <div class="choices">
+            <label class="check"><input type="checkbox" id="us_save_upscaled_image" checked> Save upscaled</label>
+            <label class="check"><input type="checkbox" id="us_save_seams_fix_image"> Save seams fix</label>
+          </div>
+        </div>
+      </details>
       <div class="panel" id="override_box" hidden>
         <span class="field">Override settings</span>
         <div id="overrides"></div>

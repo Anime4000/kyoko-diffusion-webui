@@ -11,6 +11,8 @@
 | [chaiNNer-org/spandrel](https://github.com/chaiNNer-org/spandrel) | MIT | `kyoko/engine/upscale.py` |
 | [opencv/opencv](https://github.com/opencv/opencv) | Apache-2.0 | `kyoko/engine/img2img.py` |
 | [DominikDoom/a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) | MIT | `kyoko/server/static/complete.js`, `suggest.js`, `tags/`, `kyoko/server/web.py` |
+| [mcmonkeyprojects/sd-dynamic-thresholding](https://github.com/mcmonkeyprojects/sd-dynamic-thresholding) | MIT | `kyoko/engine/dynthres.py`, `kyoko/server/scripts.py` |
+| [Coyote-A/ultimate-upscale-for-automatic1111](https://github.com/Coyote-A/ultimate-upscale-for-automatic1111) | GPL-3.0 | `kyoko/engine/ultimate.py`, `kyoko/server/scripts.py` |
 
 The project is AGPL-3.0, see `LICENSE`. Add a row here for every new port.
 
@@ -180,3 +182,38 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## OpenCV
+
+Apache License, Version 2.0, the text is under transformers. The Gaussian blur for 8-bit images was rewritten in NumPy for this project.
+
+## sd-dynamic-thresholding
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2023 Alex "mcmonkey" Goodwin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ultimate-upscale-for-automatic1111
+
+GNU General Public License, version 3, see `licenses/GPL-3.0.txt`. Section 13 of that license allows the combination with AGPL-3.0 code.
+The tiles were rewritten in a shorter form for this project.

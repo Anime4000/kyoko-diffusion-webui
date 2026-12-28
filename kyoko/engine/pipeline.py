@@ -1,4 +1,4 @@
-"""txt2img with Hires fix, img2img and inpainting: prompts and images to images.
+"""txt2img with Hires fix, img2img, inpainting and tiled upscaling: prompts and images to images.
 
 Ported from AUTOMATIC1111/stable-diffusion-webui modules/processing.py, sd_samplers_common.py,
 devices.py (AGPL-3.0).
@@ -20,13 +20,15 @@ from kyoko.config import EngineSettings, GenerationConfig, HiresConfig
 from kyoko.engine import lora
 from kyoko.engine.checkpoint import SDXLModel, load_checkpoint
 from kyoko.engine.denoiser import CFGDenoiser, ModelDenoiser, UNetRunner, autocast
+from kyoko.engine.dynthres import MODES, STARTPOINTS, VARIABILITIES, threshold_params
 from kyoko.engine.hashes import file_sha256
-from kyoko.engine.img2img import Prepared, apply_overlay, latent_mask, prepare
+from kyoko.engine.img2img import Prepared, apply_overlay, flatten, latent_mask, prepare
 from kyoko.engine.infotext import create_infotext, hires_params, model_params, number, sampling_params
 from kyoko.engine.rng import ImageRNG
 from kyoko.engine.samplers import img2img_steps, sample, sample_img2img
 from kyoko.engine.schedule import SAMPLERS_MAP, SCHEDULERS_MAP, DiscreteSchedule, get_sigmas, model_alphas_cumprod
 from kyoko.engine.text import Conditioner, EmbeddingDatabase
+from kyoko.engine.ultimate import NO_FIX, NO_REDRAW, enlarge, redraw_tiles, run_tiles, seam_tiles, target_size, tile_size, ultimate_params
 from kyoko.engine.upscale import LATENT_MODES, UpscaleError, UpscalerLibrary, resize_image
 from kyoko.engine.vae import SCALE_FACTOR
 from kyoko.prompt import parser
@@ -133,7 +135,8 @@ def second_pass(config: GenerationConfig) -> GenerationConfig:
     c, h = config, config.hires
     width, height, _, _ = hires_size(c.width, c.height, h)
     return replace(c, prompt=h.prompt or c.prompt, negative_prompt=h.negative_prompt or c.negative_prompt, width=width, height=height,
-                   steps=h.steps or c.steps, sampler_name=h.sampler_name or c.sampler_name, scheduler=h.scheduler or c.scheduler)
+                   steps=h.steps or c.steps, sampler_name=h.sampler_name or c.sampler_name, scheduler=h.scheduler or c.scheduler,
+                   dynamic_thresholding=None if h.sampler_name else c.dynamic_thresholding)  # as in A1111
 
 
 def check_config(config: GenerationConfig):
@@ -170,6 +173,29 @@ def check_config(config: GenerationConfig):
             raise GenerationError("resize_mode and inpainting_fill must be 0, 1, 2 or 3.")
         if min(i.mask_blur_x, i.mask_blur_y, i.inpaint_full_res_padding) < 0:
             raise GenerationError("mask_blur and inpaint_full_res_padding must not be negative.")
+    if config.dynamic_thresholding:
+        t = config.dynamic_thresholding
+        for value, allowed in ((t.mimic_mode, MODES), (t.cfg_mode, MODES), (t.scaling_startpoint, STARTPOINTS), (t.variability_measure, VARIABILITIES)):
+            if value not in allowed:
+                raise GenerationError(f"Dynamic thresholding: {value!r} is not one of {', '.join(allowed)}")
+        if not 0 <= t.threshold_percentile <= 100:
+            raise GenerationError("Dynamic thresholding: the percentile must be between 0 and 100.")
+    if config.ultimate:
+        u = config.ultimate
+        if not config.img2img:
+            raise GenerationError("Ultimate SD upscale is only for img2img.")
+        if min(u.tile_width, u.tile_height) < 0 or min(tile_size(u)) < 64:
+            raise GenerationError("Ultimate SD upscale: tiles must be at least 64 pixels wide and high.")
+        if min(u.mask_blur, u.padding, u.seams_fix_mask_blur, u.seams_fix_padding) < 0 or u.seams_fix_width < 1:
+            raise GenerationError("Ultimate SD upscale: blur, padding and width must not be negative.")
+        if u.seams_fix_type == 1 and u.seams_fix_width + 2 * u.seams_fix_padding < 64:
+            raise GenerationError("Ultimate SD upscale: a band pass needs width + 2 x padding of at least 64.")
+        if not 0 <= u.seams_fix_denoise <= 1:
+            raise GenerationError("denoising_strength must be between 0 and 1.")
+        if u.redraw_mode not in range(3) or u.seams_fix_type not in range(4) or u.target_size_type not in range(3):
+            raise GenerationError("Ultimate SD upscale: unknown redraw, seams fix or target size type.")
+        if min(target_size(config, config.img2img.images[0])) < 64:
+            raise GenerationError("Ultimate SD upscale: the target size must be at least 64.")
 
 
 class Pipeline:
@@ -321,7 +347,7 @@ class Pipeline:
         steps = SAMPLERS_MAP[c.sampler_name].total_steps(c.steps)
         steps = (steps,) if first_steps is None else (first_steps, steps)
         cond, uncond, encode_info = self._encode(prompts, [c.negative_prompt] * c.batch_size, c, run.settings, *steps)
-        return cond, uncond, {**info, **encode_info}
+        return cond, uncond, {**info, **(threshold_params(c.dynamic_thresholding) if c.dynamic_thresholding else {}), **encode_info}
 
     def _sample(self, run: _Run, config: GenerationConfig, cond, uncond, rng: ImageRNG, start=None, strength=None, fixed_steps=False,
                 prefix="", blend=None):
@@ -341,7 +367,7 @@ class Pipeline:
             return out
 
         denoiser = CFGDenoiser(ModelDenoiser(unet, schedule, self.model.v_prediction), cond, uncond, c.cfg_scale,
-                               settings, sampler.total_steps(steps[1]), run.empty_prompt, blend)
+                               settings, sampler.total_steps(steps[1]), run.empty_prompt, blend, c.dynamic_thresholding)
         last = start
 
         def guided(x, sigma):
@@ -437,11 +463,46 @@ class Pipeline:
         request. use_loras=False removes the LoRA tags from the prompt and does nothing else with them."""
         check_config(config)
         try:
+            if config.ultimate:
+                return self._ultimate(config, settings, monitor, use_loras)
             return self._generate(config, settings, monitor, record, use_loras)
         except UpscaleError as error:
             raise GenerationError(str(error)) from error
 
     txt2img = generate
+
+    def _ultimate(self, c: GenerationConfig, settings, monitor, use_loras) -> Result:
+        """One image after the redraw. If seams are fixed, a second one after that."""
+        u = c.ultimate
+        if u.upscaler not in self.upscalers.items:
+            raise GenerationError(f"could not find upscaler named {u.upscaler}")
+        seed, subseed = (random.randrange(4294967294) if s == -1 else int(s) for s in (c.seed, c.subseed))
+        c = replace(c, seed=seed, subseed=subseed)
+        result = Result(seeds=[seed], subseeds=[subseed], extra=ultimate_params(u))
+        if u.seams_fix_type == 1 and u.seams_fix_width + 2 * u.seams_fix_padding < 256:
+            result.warnings.append("The band pass is very narrow for SDXL and can leave a damaged strip. Use width 128 and padding 128, or a half tile offset pass.")
+
+        def generate(tile):
+            found = self._generate(tile, settings, monitor, _nothing, use_loras)
+            result.extra.update(found.extra)
+            result.warnings += [x for x in found.warnings if x not in result.warnings]
+            return found.images[0] if found.images else None
+
+        image = flatten(c.img2img.images[0], settings.img2img_background_color)
+        size = target_size(c, image)
+        image = enlarge(image, size, u.upscaler, settings, self.upscalers, monitor.interrupted)
+        passes = [(redraw_tiles(u, size) if u.redraw_mode != NO_REDRAW else (), u.mask_blur, c.img2img.denoising_strength)]
+        if u.seams_fix_type != NO_FIX:
+            passes.append((seam_tiles(u, size), 0 if u.seams_fix_type == 1 else u.seams_fix_mask_blur, u.seams_fix_denoise))
+        for tiles, blur, strength in passes:
+            image = run_tiles(image, c, tiles, blur, strength, generate, monitor.interrupted).copy()
+            text = create_infotext(replace(c, width=size[0], height=size[1]), settings, c.prompt, c.negative_prompt, seed, subseed,
+                                   self.model.path.stem if self.model.path else None, self.model_hash, result.extra)
+            image.info = {"parameters": text}
+            result.images.append(image)
+            result.infotexts.append(text)
+        result.seeds, result.subseeds = ([x] * len(result.images) for x in (seed, subseed))
+        return result
 
     def _generate(self, c: GenerationConfig, settings, monitor, record, use_loras) -> Result:
         if c.hires and c.hires.upscaler not in (None, *LATENT_MODES, *self.upscalers.items):

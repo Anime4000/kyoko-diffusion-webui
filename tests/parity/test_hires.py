@@ -324,7 +324,7 @@ class FakeDenoiser:
 
     made = []
 
-    def __init__(self, model, cond, uncond, cfg_scale, settings, total_steps, empty_prompt, blend=None):
+    def __init__(self, model, cond, uncond, cfg_scale, settings, total_steps, empty_prompt, blend=None, threshold=None):
         self.last_cond, self.infotext, self.blend = None, {}, blend
         self.made.append((cfg_scale, total_steps))
 

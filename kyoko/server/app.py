@@ -20,6 +20,7 @@ from kyoko.engine.schedule import SAMPLERS, SCHEDULERS
 from kyoko.engine.upscale import LATENT_MODES
 from kyoko.server import models
 from kyoko.server.images import decode_image, encode_image, image_grid, preview_images
+from kyoko.server.scripts import THRESHOLD, ULTIMATE
 from kyoko.server.service import RequestError, Service
 from kyoko.server.web import add_web
 
@@ -108,6 +109,10 @@ def create_app(service: Service, local_only: bool = True) -> FastAPI:
     def upscalers():
         return [{"name": x.name, "model_name": None, "model_path": str(x.path) if x.path else None, "model_url": None, "scale": x.scale}
                 for x in list(service.upscalers.items.values())]
+
+    @app.get("/sdapi/v1/scripts")
+    def scripts():
+        return {"txt2img": [THRESHOLD.lower()], "img2img": [ULTIMATE.lower(), THRESHOLD.lower()]}
 
     @app.get("/sdapi/v1/latent-upscale-modes", response_model=list[models.LatentUpscalerModeItem])
     def latent_upscale_modes():

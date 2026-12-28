@@ -9,7 +9,7 @@ import time
 from dataclasses import fields, replace
 from pathlib import Path
 
-from kyoko.config import EngineSettings, GenerationConfig, HiresConfig, Img2ImgConfig
+from kyoko.config import EngineSettings, GenerationConfig, HiresConfig, Img2ImgConfig, ThresholdConfig, UltimateConfig
 
 
 def parse_settings(items: list[str]) -> dict:
@@ -70,6 +70,15 @@ def build_parser() -> argparse.ArgumentParser:
     img2img.add_argument("--mask-blur", type=int, default=4)
     img2img.add_argument("--mask-content", type=int, choices=range(4), default=1, help="0 fill, 1 original, 2 latent noise, 3 latent nothing")
     img2img.add_argument("--only-masked", type=int, metavar="PADDING", help="generate only the area around the mask, with this many pixels around it")
+    ultimate, u = p.add_argument_group("Ultimate SD upscale"), UltimateConfig()
+    ultimate.add_argument("--ultimate", type=float, metavar="SCALE", help="enlarge --init-image and redraw it in tiles, e.g. 2")
+    ultimate.add_argument("--ultimate-upscaler", default="Lanczos", help='"Lanczos", "Nearest" or a model of --upscaler-dir')
+    ultimate.add_argument("--ultimate-tile", type=int, default=1024, help="width and height of a tile")
+    ultimate.add_argument("--ultimate-padding", type=int, default=u.padding)
+    ultimate.add_argument("--ultimate-seams", type=int, choices=range(4), default=u.seams_fix_type,
+                          help="0 none, 1 band pass, 2 half tile offset pass, 3 half tile offset pass + intersections")
+    p.add_argument("--mimic-scale", type=float, metavar="CFG", help="dynamic thresholding: a high --cfg with the contrast of this one, e.g. 7")
+    p.add_argument("--mimic-percentile", type=float, default=100.0, help="dynamic thresholding: lower it to about 97 if the image is washed out")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="an EngineSettings field, e.g. randn_source=CPU")
     p.add_argument("--out", type=Path, default=Path("outputs"))
     p.add_argument("--device", default="cuda")
@@ -80,9 +89,15 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     settings = EngineSettings(**parse_settings(args.set))
     names = {f.name for f in fields(GenerationConfig)}
-    config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names and k != "hires"})
+    config = GenerationConfig(**{k: v for k, v in vars(args).items() if k in names and k not in ("hires", "ultimate")})
     if args.hires:
         config = replace(config, hires=HiresConfig(args.denoising_strength, args.hires, upscaler=args.hires_upscaler, steps=args.hires_steps))
+
+    if args.mimic_scale is not None:
+        config = replace(config, dynamic_thresholding=ThresholdConfig(args.mimic_scale, args.mimic_percentile))
+    if args.ultimate:
+        config = replace(config, ultimate=UltimateConfig(args.ultimate_tile, padding=args.ultimate_padding, upscaler=args.ultimate_upscaler,
+                                                         seams_fix_type=args.ultimate_seams, target_size_type=2, custom_scale=args.ultimate))
 
     if args.init_image:
         from PIL import Image, ImageOps

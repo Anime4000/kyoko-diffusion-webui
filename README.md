@@ -15,7 +15,7 @@ Status: early development. txt2img and img2img work in the web UI, over an A1111
 | Hires fix with latent and ESRGAN upscalers | Done, matches A1111 |
 | img2img and inpaint | Done, matches A1111 |
 | Web UI: txt2img, img2img, LoRA cards, tag complete, PNG Info, settings | Done |
-| Ultimate Upscale, dynamic thresholding | Planned |
+| Ultimate SD upscale, dynamic thresholding | Done, matches the extensions |
 
 ## Use
 
@@ -51,6 +51,20 @@ The command line has `--init-image`, `--mask`, `--mask-blur`, `--mask-content`, 
 
 Not included: sketch, inpaint sketch, batch from a folder, color correction and models made for inpainting.
 
+### Ultimate SD upscale
+
+A panel of the img2img tab. It enlarges the image, then redraws it tile by tile. Use tiles of 1024 with SDXL, and a denoising strength of about 0.2 to 0.4.
+If a seam shows, use the seams fix "Half tile offset pass", or "Band pass" with width 128 and padding 128. The default band is too narrow for SDXL and can damage the seam.
+The command line has `--ultimate 2`, `--ultimate-upscaler`, `--ultimate-tile`, `--ultimate-padding` and `--ultimate-seams`.
+
+### Dynamic thresholding
+
+Allows a high CFG scale without burnt colors. "Mimic CFG Scale" is the scale whose contrast the image gets. The command line has `--mimic-scale`.
+If the image looks washed out, set "Top percentile of latents to clamp" to about 97. The default of 100 is that of the extension.
+
+The API takes both as A1111 does: `script_name` "Ultimate SD upscale" with 18 `script_args`, and `alwayson_scripts` "Dynamic Thresholding (CFG Scale Fix)".
+The upscaler is a position in `/sdapi/v1/upscalers`, or a name.
+
 ### Settings from an image
 
 PNG Info shows the text stored in an image. "Send to txt2img", "Send to img2img" and "Send to inpaint" fill in its settings. The ↙️ button does the same with a text in the prompt field,
@@ -67,7 +81,7 @@ A wildcard is completed, not replaced: `__name__` left in the prompt is sent to 
 Differences from A1111:
 
 - The random number source is `CPU`, so that a seed gives the same noise on every computer. A1111 starts with `GPU`. A PNG without an `RNG` entry was made with `GPU`, and is read that way.
-- Hires fix with another checkpoint, refiner, tiling, face restoration, scripts and samplers that are not in `/sdapi/v1/samplers` give an error, not a different image.
+- Hires fix with another checkpoint, refiner, tiling, face restoration, other scripts and samplers that are not in `/sdapi/v1/samplers` give an error, not a different image.
 - img2img gives the same image each time. In A1111 the first run after a different image can differ slightly, because the noise of its VAE encoder is not seeded.
 - Styles and options that are not supported are ignored. `info` then has a `warnings` entry.
 - `sd-models` lists SDXL safetensors files only.

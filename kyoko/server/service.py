@@ -11,6 +11,7 @@ import io
 import json
 import logging
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import torch
@@ -21,11 +22,13 @@ from kyoko.engine.infotext import VERSION, parse_infotext
 from kyoko.engine.lora import LoraLibrary
 from kyoko.engine.pipeline import Pipeline, check_config
 from kyoko.engine.schedule import SAMPLERS_MAP, resolve_sampler
+from kyoko.engine.ultimate import count_tiles, target_size
 from kyoko.engine.upscale import UpscalerLibrary
 from kyoko.server.checkpoints import CheckpointInfo, CheckpointList
 from kyoko.server.images import FORMATS, decode_picture, image_grid, write_image
 from kyoko.server.models import GenerationRequest, Img2ImgRequest, Txt2ImgRequest
 from kyoko.server.options import DEFAULTS, FROM_INFOTEXT, Options, cast
+from kyoko.server.scripts import THRESHOLD, ULTIMATE, ScriptError, read_threshold, read_ultimate
 from kyoko.server.state import State
 
 log = logging.getLogger("kyoko")
@@ -117,10 +120,13 @@ def check_supported(request: GenerationRequest):
             raise RequestError(501, f"{name} is not implemented")
     if request.refiner_checkpoint not in (None, "", "None", "none"):
         raise RequestError(501, "The refiner is not implemented")
-    if request.script_name:
+    if request.script_name and not (isinstance(request, Img2ImgRequest) and request.script_name.lower() == ULTIMATE.lower()):
         raise RequestError(422, f"Script '{request.script_name}' not found")
     for name in request.alwayson_scripts or {}:
-        raise RequestError(422, f"always on script {name} not found")
+        if name.lower() == ULTIMATE.lower():
+            raise RequestError(422, "Cannot have a selectable script in the always on scripts params")
+        if name.lower() != THRESHOLD.lower():
+            raise RequestError(422, f"always on script {name} not found")
 
 
 def find_sampler(name: str | None, scheduler: str | None) -> tuple[str, str]:
@@ -160,7 +166,11 @@ def make_config(request: GenerationRequest) -> GenerationConfig:
     sampler, scheduler = resolve_sampler(sampler, chosen, convert_automatic=False)
     names = ("prompt", "negative_prompt", "width", "height", "steps", "cfg_scale", "seed", "subseed", "subseed_strength",
              "seed_resize_from_w", "seed_resize_from_h", "batch_size", "n_iter")
-    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, hires=make_hires(r),
+    try:
+        threshold = read_threshold(r["alwayson_scripts"], parse_infotext(request.infotext) if request.infotext else {})
+    except ScriptError as error:
+        raise RequestError(422, str(error)) from None
+    return GenerationConfig(sampler_name=sampler, scheduler=scheduler, hires=make_hires(r), dynamic_thresholding=threshold,
                             img2img=make_img2img(r) if isinstance(request, Img2ImgRequest) else None, **{name: r[name] for name in names})
 
 
@@ -252,7 +262,14 @@ class Service:
         """Returns (images, info as JSON text, options of this run)."""
         apply_infotext(request, self.options)
         check_supported(request)
-        config = make_config(request)
+        config, save_steps = make_config(request), ()
+        if request.script_name:
+            try:
+                ultimate, *save_steps = read_ultimate(request.script_args, list(self.upscalers.items))
+            except ScriptError as error:
+                raise RequestError(422, str(error)) from None
+            # only the first image, as in the original
+            config = replace(config, ultimate=ultimate, batch_size=1, n_iter=1, img2img=replace(config.img2img, images=config.img2img.images[:1], mask=None))
         check_config(config)
         batch_size = config.batch_size  # with fewer start images than this, as many as there are
         if config.img2img and len(config.img2img.images) > 1:
@@ -269,7 +286,10 @@ class Service:
                     self.options.update(overrides)
             settings = make_settings(request, options)
 
-            self.state.begin(f"scripts_{kind}", config.n_iter * (2 if config.hires else 1), config.steps)
+            jobs = config.n_iter * (2 if config.hires else 1)
+            if config.ultimate:
+                jobs = count_tiles(config.ultimate, target_size(config, config.img2img.images[0])) or 1
+            self.state.begin(f"scripts_{kind}", jobs, config.steps)
             try:
                 if options["samples_format"].lower() not in FORMATS:
                     raise RequestError(500, "Invalid image format")
@@ -289,7 +309,10 @@ class Service:
                 self.out.mkdir(parents=True, exist_ok=True)
                 (self.out / "params.txt").write_text(result.infotexts[0], encoding="utf-8")
             images, infotexts, first = list(result.images), list(result.infotexts), 0
-            save = bool(request.save_images)
+            save = bool(request.save_images) and not config.ultimate
+            chosen = [x for x, wanted in zip(zip(result.images, result.seeds), save_steps) if wanted]
+            if chosen:  # the script saves on its own, also if save_images is off
+                self._save(f"{kind}-images", *zip(*chosen), options)
             if save and options["samples_save"]:
                 self._save(f"{kind}-images", result.images, result.seeds, options)
             if save and (options["return_grid"] or options["grid_save"]) and (len(images) > 1 or images and not options["grid_only_if_multiple"]):
@@ -302,12 +325,14 @@ class Service:
                     infotexts.insert(0, infotexts[0])
                     first = 1
 
+        count = len(result.seeds) if config.ultimate else config.batch_size * config.n_iter
+        width, height = result.images[0].size if config.ultimate else (config.width, config.height)
         info = {
-            "prompt": config.prompt, "all_prompts": [config.prompt] * config.batch_size * config.n_iter,
+            "prompt": config.prompt, "all_prompts": [config.prompt] * count,
             "negative_prompt": config.negative_prompt,
-            "all_negative_prompts": [config.negative_prompt] * config.batch_size * config.n_iter,
+            "all_negative_prompts": [config.negative_prompt] * count,
             "seed": result.seeds[0], "all_seeds": result.seeds, "subseed": result.subseeds[0], "all_subseeds": result.subseeds,
-            "subseed_strength": config.subseed_strength, "width": config.width, "height": config.height,
+            "subseed_strength": config.subseed_strength, "width": width, "height": height,
             "sampler_name": config.sampler_name, "cfg_scale": config.cfg_scale, "steps": config.steps,
             "batch_size": batch_size, "restore_faces": False, "face_restoration_model": None,
             "sd_model_name": pipeline.model.path.stem, "sd_model_hash": pipeline.model_hash, "sd_vae_name": None, "sd_vae_hash": None,

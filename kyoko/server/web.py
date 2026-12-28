@@ -23,6 +23,7 @@ from kyoko.engine.infotext import parse_infotext
 from kyoko.engine.lora import LoraFile, LoraLibrary, parse_prompts
 from kyoko.prompt import parser
 from kyoko.prompt.chunks import tokenize_line
+from kyoko.server.scripts import threshold_from_infotext
 from kyoko.server.service import RequestError, Service, fields_from_infotext, options_from_infotext
 
 log = logging.getLogger("kyoko")
@@ -143,11 +144,15 @@ def paste(text: str, service: Service) -> dict:
                 fields[name] = PAGE_FIELDS[name](float(value)) if PAGE_FIELDS[name] is int else PAGE_FIELDS[name](value)
             except (TypeError, ValueError):
                 pass  # as A1111: the field keeps its value
+    threshold = threshold_from_infotext(values)
+    fields.update({"dt_enabled": bool(threshold), **{f"dt_{name}": value for name, value in threshold.items()}})
     # A1111 does not change the checkpoint either ("Disregard checkpoint information from pasted infotext")
     overrides = [{"label": label, "name": name, "value": value} for label, name, value in options_from_infotext(values, service.options)
                  if name != "sd_model_checkpoint"]
 
     warnings = [f"{name} is not supported: {values[name]}" for name, harmless in NOT_SUPPORTED.items() if values.get(name) not in (None, harmless)]
+    if "Ultimate SD upscale upscaler" in values:
+        warnings.append("The image was enlarged with Ultimate SD upscale. Its size is filled in, the settings of the upscale are not.")
     current = service.checkpoints.find(service.options["sd_model_checkpoint"])
     if values.get("Model hash") and current and current.hash and values["Model hash"] != current.hash:
         warnings.insert(0, f"The image was made with another checkpoint: {values.get('Model', '')} [{values['Model hash']}]")

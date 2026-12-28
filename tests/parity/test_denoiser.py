@@ -5,9 +5,9 @@ import types
 import pytest
 import torch
 
-from conftest import A1111, _load, _stub, randomize
-from kyoko.config import EngineSettings
-from kyoko.engine import schedule
+from conftest import A1111, REFS, _load, _stub, randomize
+from kyoko.config import EngineSettings, ThresholdConfig
+from kyoko.engine import dynthres, schedule
 from kyoko.engine.denoiser import CFGDenoiser, ModelDenoiser, UNetRunner
 from kyoko.engine.unet import UNet
 from kyoko.prompt import parser
@@ -63,7 +63,7 @@ def a1111_denoiser(_a1111, kdiff):
     return _load("modules.sd_samplers_cfg_denoiser", A1111 / "modules/sd_samplers_cfg_denoiser.py")
 
 
-def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12, cfg=7.0, inpaint=False):
+def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12, cfg=7.0, inpaint=False, threshold=None):
     settings = EngineSettings(**options)
     ref.reset(live_preview_content="Prompt", **options)
     text = FakeText()
@@ -77,7 +77,7 @@ def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12,
 
     fake = FakeUNet()
     mine = CFGDenoiser(ModelDenoiser(fake, schedule.DiscreteSchedule(alphas), v), cond, uncond, cfg, settings, steps, empty,
-                       (lambda x: x * change + original * keep) if inpaint else None)
+                       (lambda x: x * change + original * keep) if inpaint else None, threshold)
 
     their_fake = FakeUNet()
     their_fake.alphas_cumprod = alphas
@@ -86,7 +86,17 @@ def run_both(ref, kdiff, module, prompts, negatives, options, v=False, steps=12,
         is_sdxl=True, cond_stage_key="txt", cond_stage_model_empty_prompt=empty,
         model=types.SimpleNamespace(conditioning_key="crossattn"))
     cls = type("Denoiser", (module.CFGDenoiser,), {"inner_model": property(lambda self: wrapper)})
-    theirs = cls(types.SimpleNamespace())
+    if threshold:
+        core = _load("dynthres_core", REFS / "sd-dynamic-thresholding/dynthres_core.py")
+        source = (REFS / "sd-dynamic-thresholding/scripts/dynamic_thresholding.py").read_text(encoding="utf-8")
+        scope = {"cfgdenoisekdiff": cls, "torch": torch}
+        exec(source[source.index("class CustomCFGDenoiser"):source.index("#########################", source.index("class CustomCFGDenoiser"))], scope)
+        t = threshold
+        data = core.DynThresh(t.mimic_scale, t.threshold_percentile * 0.01, t.mimic_mode, t.mimic_scale_min, t.cfg_mode, t.cfg_scale_min, t.sched_val, 0,
+                              99, t.separate_feature_channels, t.scaling_startpoint, t.variability_measure, t.interpolate_phi)
+        theirs = scope["CustomCFGDenoiser"](types.SimpleNamespace(), data)
+    else:
+        theirs = cls(types.SimpleNamespace())
     theirs.p = types.SimpleNamespace(extra_generation_params={}, scripts=None)
     theirs.total_steps = steps
     if inpaint:
@@ -188,3 +198,39 @@ def test_unet_runner(ref, sgm, monkeypatch, device, dtype):
 def test_inpaint(ref, kdiff, a1111_denoiser):
     """The original latent is blended in after guidance, on every step."""
     run_both(ref, kdiff, a1111_denoiser, ["a [b:c:0.5]", "d"], ["", "n"], {}, inpaint=True)
+
+
+# --- dynamic thresholding ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("change", [
+    {}, {"threshold_percentile": 95.0}, {"interpolate_phi": 0.6, "mimic_scale": 3.5},
+    *({"scaling_startpoint": point, "variability_measure": measure, "separate_feature_channels": separate, "threshold_percentile": 97.5}
+      for point in dynthres.STARTPOINTS for measure in dynthres.VARIABILITIES for separate in (True, False)),
+    *({"mimic_mode": mode, "cfg_mode": other, "mimic_scale_min": 2.0, "cfg_scale_min": 1.5, "sched_val": 3.0}
+      for mode, other in zip(dynthres.MODES, reversed(dynthres.MODES))),
+], ids=lambda x: "-".join(map(str, x.values())))
+def test_dynamic_thresholding(ref, kdiff, a1111_denoiser, change):
+    t = ThresholdConfig(**change)
+    run_both(ref, kdiff, a1111_denoiser, ["a [b:c:0.5]", "d"], ["", "n"], {}, cfg=14.0, threshold=t)
+    run_both(ref, kdiff, a1111_denoiser, ["a AND b :0.7", "d AND e:1.2"], ["", "n"], {"s_min_uncond": 3.0}, v=True, cfg=14.0, threshold=t)
+
+
+def test_dynamic_thresholding_names():
+    source = (REFS / "sd-dynamic-thresholding/dynthres_core.py").read_text(encoding="utf-8")
+    scope = {}
+    exec("class X:\n" + source[source.index("    Modes = ["):source.index("    def __init__")], scope)
+    assert (list(dynthres.MODES), list(dynthres.STARTPOINTS), list(dynthres.VARIABILITIES)) == (scope["X"].Modes, scope["X"].Startpoints, scope["X"].Variabilities)
+    one = dynthres.combine(ThresholdConfig(cfg_mode="Linear Up"), torch.ones(1, 4, 2, 2), torch.zeros(1, 4, 2, 2), 7.0, torch.ones(1, 1), 0, 1)
+    assert one.shape == (1, 4, 2, 2)
+
+
+def test_dynamic_thresholding_infotext():
+    """The same entries in the same order as Script.process_batch()."""
+    source = (REFS / "sd-dynamic-thresholding/scripts/dynamic_thresholding.py").read_text(encoding="utf-8")
+    body = source[source.index('        p.extra_generation_params["Dynamic'):source.index("        # Note: the ID number")]
+    for change in ({}, {"mimic_mode": "Power Up"}, {"cfg_mode": "Linear Down", "cfg_scale_min": 2.0}, {"mimic_mode": "Sawtooth", "cfg_mode": "Cosine Up"}):
+        t = ThresholdConfig(**change)
+        p = types.SimpleNamespace(extra_generation_params={})
+        exec("if True:\n" + body, {**vars(t), "p": p, "orig_sampler_name": "x", "MODES_WITH_VALUE": dynthres.MODES_WITH_VALUE})
+        del p.extra_generation_params["Sampler"]  # the name without the suffix of the extension
+        assert list(dynthres.threshold_params(t).items()) == list(p.extra_generation_params.items())

@@ -102,6 +102,44 @@ class Img2ImgConfig:
 
 
 @dataclass(frozen=True)
+class ThresholdConfig:
+    """Dynamic thresholding. The choices are in engine/dynthres.py."""
+
+    mimic_scale: float = 7.0
+    threshold_percentile: float = 100.0
+    mimic_mode: str = "Constant"
+    mimic_scale_min: float = 0.0
+    cfg_mode: str = "Constant"
+    cfg_scale_min: float = 0.0
+    sched_val: float = 4.0
+    separate_feature_channels: bool = True
+    scaling_startpoint: str = "MEAN"  # MEAN | ZERO
+    variability_measure: str = "AD"  # AD | STD
+    interpolate_phi: float = 1.0
+
+
+@dataclass(frozen=True)
+class UltimateConfig:
+    """Ultimate SD upscale. Uses the first image and the denoising strength of the img2img request."""
+
+    tile_width: int = 512  # 0: as the height
+    tile_height: int = 0  # 0: as the width
+    mask_blur: int = 8
+    padding: int = 32
+    seams_fix_width: int = 64
+    seams_fix_denoise: float = 0.35
+    seams_fix_padding: int = 16
+    upscaler: str = "None"
+    redraw_mode: int = 0  # 0 linear, 1 chess, 2 none
+    seams_fix_mask_blur: int = 4
+    seams_fix_type: int = 0  # 0 none, 1 band pass, 2 half tile offset pass, 3 the same with intersections
+    target_size_type: int = 0  # 0 width and height of the request, 1 custom size, 2 scale from the image size
+    custom_width: int = 2048
+    custom_height: int = 2048
+    custom_scale: float = 2.0
+
+
+@dataclass(frozen=True)
 class GenerationConfig:
     """One request: txt2img, or img2img if `img2img` is set. Sampler and scheduler use A1111 display names."""
 
@@ -122,3 +160,5 @@ class GenerationConfig:
     n_iter: int = 1
     hires: HiresConfig | None = None
     img2img: Img2ImgConfig | None = None
+    dynamic_thresholding: ThresholdConfig | None = None
+    ultimate: UltimateConfig | None = None  # needs img2img

@@ -96,17 +96,20 @@ def a1111_img2img(ref, a1111_txt2img, a1111_images, masking):  # noqa: F811
     model, encode = a1111_txt2img.model, a1111_txt2img.model.encode_first_stage
     model.cond_stage_key = "txt"
 
-    def run(c, settings, seeded=True):
+    def make(c, settings):
         comments.clear()
         options = {"img2img_fix_steps": False, "initial_noise_multiplier": 1.0, "img2img_background_color": "#ffffff", **settings}
-        overlay_on = options.pop("overlay_inpaint", True)
+        run.overlay = options.pop("overlay_inpaint", True)
         ref.reset(no_dpmpp_sde_batch_determinism=False, sd_vae_encode_method="Full", img2img_color_correction=False, save_init_img=False,
                   enable_upscale_progressbar=False, **options)
         for name in ("overlay_images", "color_corrections", "paste_to"):
             setattr(base, name, None)
         i = c.img2img
-        p = cls(**{name: getattr(c, name) for name in a1111_txt2img.fields if hasattr(c, name)}, init_images=list(i.images),
+        return cls(**{name: getattr(c, name) for name in a1111_txt2img.fields if hasattr(c, name)}, init_images=list(i.images),
                 **{name: getattr(i, name) for name in Img2ImgConfig.__dataclass_fields__ if name != "images"})
+
+    def process(p, c, seeded=True):
+        """The parts of process_images() that matter here. c: where the seeds are."""
         seeds = iter([c.seed + (n if c.subseed_strength == 0 else 0) for n in range(c.batch_size)])
 
         def first_stage(x):
@@ -123,10 +126,15 @@ def a1111_img2img(ref, a1111_txt2img, a1111_images, masking):  # noqa: F811
             p.rng = a1111_txt2img.new_rng(p, c)
             latents = p.sample(None, None, p.seeds, p.subseeds, p.subseed_strength, p.all_prompts)
             images = pipeline.to_images(torch.stack(list(a1111_txt2img.decode(None, latents))))
-        overlays = p.overlay_images if overlay_on and p.overlay_images else [None] * len(images)
+        overlays = p.overlay_images if run.overlay and p.overlay_images else [None] * len(images)
         p.comments = list(comments)
-        return [overlay(image, p.paste_to, x)[0] for image, x in zip(images, overlays)], p
+        return [overlay(image, p.paste_to, x)[0] for image, x in zip(images, overlays)]
 
+    def run(c, settings, seeded=True):
+        p = make(c, settings)
+        return process(p, c, seeded), p
+
+    run.make, run.process, run.images = make, process, a1111_images
     return run
 
 

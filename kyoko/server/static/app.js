@@ -7,14 +7,23 @@ import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "
 const $ = id => document.getElementById(id);
 const NUMBERS = ["steps", "width", "height", "n_iter", "batch_size", "cfg_scale", "seed", "subseed", "subseed_strength",
     "seed_resize_from_w", "seed_resize_from_h", "denoising_strength", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y",
-    "resize_mode", "scale_by", "brush", "mask_blur", "inpainting_mask_invert", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding"];
+    "resize_mode", "scale_by", "brush", "mask_blur", "inpainting_mask_invert", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding",
+    "dt_mimic_scale", "dt_threshold_percentile", "dt_mimic_scale_min", "dt_cfg_scale_min", "dt_sched_val", "dt_interpolate_phi",
+    "us_tile_width", "us_tile_height", "us_mask_blur", "us_padding", "us_seams_fix_width", "us_seams_fix_denoise", "us_seams_fix_padding",
+    "us_redraw_mode", "us_seams_fix_mask_blur", "us_seams_fix_type", "us_target_size_type", "us_custom_width", "us_custom_height", "us_custom_scale"];
 const HIRES = ["hr_upscaler", "hr_scale", "hr_second_pass_steps", "hr_resize_x", "hr_resize_y", "hr_sampler_name",
     "hr_scheduler", "hr_prompt", "hr_negative_prompt"];
 const INPAINT = ["mask_blur", "inpainting_mask_invert", "inpainting_fill", "inpaint_full_res", "inpaint_full_res_padding"];
 const PAGE_ONLY = ["size_mode", "scale_by", "brush"]; // not part of a request
-const FIELDS = [...new Set(["prompt", "negative_prompt", "sampler_name", "scheduler", "enable_hr", "size_mode", ...HIRES, ...NUMBERS])];
+// the arguments of the two scripts, in the order of A1111
+const THRESHOLD = ["dt_enabled", "dt_mimic_scale", "dt_threshold_percentile", "dt_mimic_mode", "dt_mimic_scale_min", "dt_cfg_mode",
+    "dt_cfg_scale_min", "dt_sched_val", "dt_separate_feature_channels", "dt_scaling_startpoint", "dt_variability_measure", "dt_interpolate_phi"];
+const ULTIMATE = ["us_tile_width", "us_tile_height", "us_mask_blur", "us_padding", "us_seams_fix_width", "us_seams_fix_denoise",
+    "us_seams_fix_padding", "us_upscaler", "us_save_upscaled_image", "us_redraw_mode", "us_save_seams_fix_image", "us_seams_fix_mask_blur",
+    "us_seams_fix_type", "us_target_size_type", "us_custom_width", "us_custom_height", "us_custom_scale"];
+const FIELDS = [...new Set(["prompt", "negative_prompt", "sampler_name", "scheduler", "enable_hr", "size_mode", "us_enabled", ...HIRES, ...THRESHOLD, ...ULTIMATE, ...NUMBERS])];
 // fields of one tab only
-const ONLY = {txt2img: ["enable_hr", ...HIRES], img2img: [...PAGE_ONLY, "resize_mode", ...INPAINT]};
+const ONLY = {txt2img: ["enable_hr", ...HIRES], img2img: [...PAGE_ONLY, "resize_mode", ...INPAINT, "us_enabled", ...ULTIMATE]};
 const SAME = {hr_sampler_name: "Use same sampler", hr_scheduler: "Use same scheduler"};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -79,7 +88,7 @@ function setupSlider(box) {
     const number = document.createElement("input"), range = document.createElement("input");
     head.className = "slider-head";
     Object.assign(title, {className: "field", htmlFor: id, textContent: label});
-    Object.assign(number, {type: "number", id, min, step: id == "cfg_scale" ? "any" : step, required: true, value});
+    Object.assign(number, {type: "number", id, min, step: id == "cfg_scale" || id.startsWith("dt_") ? "any" : step, required: true, value});
     Object.assign(range, {type: "range", min, max, step, value});
     range.setAttribute("aria-label", label);
     range.addEventListener("input", () => {
@@ -139,7 +148,7 @@ function restore() {
     setExtra(Boolean(values.seed_extra));
     overrides = values.overrides ?? [];
     showOverrides();
-    $("hires").open = $("enable_hr").checked;
+    openPanels();
     showSizes();
     store();
 }
@@ -149,10 +158,18 @@ function setExtra(value) {
     $("seed_extras").hidden = !value;
 }
 
+/** The panels that are on are open. */
+function openPanels() {
+    for (const [panel, box] of [["hires", "enable_hr"], ["threshold", "dt_enabled"], ["ultimate", "us_enabled"]]) $(panel).open = $(box).checked;
+}
+
+const usesUltimate = () => mode == "img2img" && $("us_enabled").checked;
+
 /** The fields that do nothing at the moment. */
 function unusedFields() {
-    if (mode == "txt2img") return [...ONLY.img2img, ...$("enable_hr").checked ? [] : [...HIRES, "denoising_strength"]];
-    return [...ONLY.txt2img, ...imageKind() == "img2img" ? INPAINT : [], ...$("size_mode").value == "by" ? ["width", "height"] : []];
+    const scripts = [...$("dt_enabled").checked ? [] : THRESHOLD, ...usesUltimate() ? [] : ULTIMATE];
+    if (mode == "txt2img") return [...ONLY.img2img, ...scripts, ...$("enable_hr").checked ? [] : [...HIRES, "denoising_strength"]];
+    return [...ONLY.txt2img, ...scripts, ...imageKind() == "img2img" ? INPAINT : [], ...$("size_mode").value == "by" ? ["width", "height"] : []];
 }
 
 function makeRequest() {
@@ -160,12 +177,15 @@ function makeRequest() {
     const wrong = NUMBERS.filter(id => !unused.includes(id)).map($).find(input => !input.checkValidity() && !input.closest("[hidden]"));
     if (wrong) {
         $("tab_generation").click();
-        if (mode == "txt2img" && [...HIRES, "denoising_strength"].includes(wrong.id)) $("hires").open = true;
+        const panel = wrong.closest("details");
+        if (panel) panel.open = true;
         wrong.reportValidity();
         return null;
     }
     const request = {...readForm(), save_images: true, override_settings: Object.fromEntries(overrides.map(x => [x.name, x.value]))};
-    for (const id of [...unused, ...PAGE_ONLY]) delete request[id];
+    if (request.dt_enabled) request.alwayson_scripts = {"Dynamic Thresholding (CFG Scale Fix)": {args: THRESHOLD.map(id => request[id])}};
+    if (usesUltimate()) Object.assign(request, {script_name: "Ultimate SD upscale", script_args: [null, ...ULTIMATE.map(id => request[id])]});
+    for (const id of [...unused, ...PAGE_ONLY, "us_enabled", ...THRESHOLD, ...ULTIMATE]) delete request[id];
     if (mode == "img2img" && !addImages(request)) return null;
     if (!$("seed_extra").checked) {
         for (const id of ["subseed", "subseed_strength", "seed_resize_from_w", "seed_resize_from_h"]) delete request[id];
@@ -179,7 +199,7 @@ let initImage, maskImage, mask;
 const imageKind = () => document.querySelector("[name=kind]:checked").value;
 
 function addImages(request) {
-    const kind = imageKind();
+    const kind = usesUltimate() ? "img2img" : imageKind(); // the upscale makes its own masks
     const problem = !initImage.value ? "Choose an image first." : kind == "upload" && !maskImage.value ? "Choose a mask first."
         : kind == "inpaint" && mask.empty ? "Draw over the part of the image to change first." : "";
     if (problem) {
@@ -238,11 +258,29 @@ async function sendSelected(kind) {
 /** What the size fields lead to. */
 function showSizes() {
     showHiresSize();
+    showUltimate();
     const by = mode == "img2img" && $("size_mode").value == "by";
     $("size_fields").hidden = $("switch_size").hidden = by;
     $("detect_size").hidden = by || mode != "img2img";
     $("scale_by").closest(".slider").hidden = !by;
     $("scaled_size").textContent = by && initImage.value ? `from ${initImage.image.naturalWidth}x${initImage.image.naturalHeight} to ${scaledSize().join("x")}` : "";
+}
+
+/** Shows the fields the choices need, and the size after the upscale. */
+function showUltimate() {
+    const {us_target_size_type: target, us_seams_fix_type: fix, ...form} = readForm();
+    const shown = {us_custom_width: target == 1, us_custom_height: target == 1, us_custom_scale: target == 2, us_seams_fix_denoise: fix > 0,
+        us_seams_fix_padding: fix > 0, us_seams_fix_width: fix == 1, us_seams_fix_mask_blur: fix > 1};
+    for (const [id, value] of Object.entries(shown)) $(id).closest(".slider").hidden = !value;
+    let size = "";
+    if (usesUltimate() && initImage.value) {
+        const {naturalWidth, naturalHeight} = initImage.image;
+        const wanted = target == 1 ? [form.us_custom_width, form.us_custom_height]
+            : target == 2 ? [naturalWidth, naturalHeight].map(x => Math.ceil(x * form.us_custom_scale / 64) * 64)
+            : form.size_mode == "by" ? scaledSize() : [form.width, form.height];
+        size = `from ${naturalWidth}x${naturalHeight} to ${wanted.join("x")}`;
+    }
+    $("ultimate_size").textContent = size;
 }
 
 /** As calculate_target_resolution() of A1111. */
@@ -281,7 +319,7 @@ async function pasteText(text) {
         if (isChoice && ![...$(id).options].some(x => x.value == value)) warnings.push(`${document.querySelector(`label[for=${id}]`).textContent} ${value} is not available`);
         else setValue(id, value);
     }
-    $("hires").open = $("enable_hr").checked;
+    openPanels();
     if (mode == "img2img") setValue("size_mode", "to");
     setExtra(extra);
     overrides = found;
@@ -636,7 +674,7 @@ function connect() {
         showSizes();
         store();
     });
-    $("enable_hr").addEventListener("change", () => { $("hires").open = $("enable_hr").checked; });
+    for (const id of ["enable_hr", "dt_enabled", "us_enabled"]) $(id).addEventListener("change", openPanels);
     $("clear_prompt").addEventListener("click", () => {
         if (!confirm("Delete prompt?")) return;
         setValue("prompt", "");
@@ -716,6 +754,7 @@ async function start() {
     fill("hr_sampler_name", [SAME.hr_sampler_name, ...samplerNames]);
     fill("hr_scheduler", [SAME.hr_scheduler, ...schedulerNames]);
     fill("hr_upscaler", [...latentModes, ...upscalers].map(x => x.name));
+    fill("us_upscaler", upscalers.map(x => x.name));
     setChoices("upscaler_for_img2img", upscalers.map(x => x.name));
     defaults = readForm();
     showMode("txt2img");

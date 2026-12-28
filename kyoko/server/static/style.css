@@ -74,8 +74,9 @@ button:disabled { cursor: default; opacity: .55; }
 .slider-head .field { margin: 0; }
 .slider-head input { width: 76px; padding: 3px 6px; }
 summary { cursor: pointer; }
+details > .stack { clear: both; }
 summary .check { display: inline-flex; }
-#hires_size { float: right; color: var(--quiet); }
+#hires_size, #ultimate_size { float: right; color: var(--quiet); }
 .stack.panel, .stack .stack { margin-top: 0; }
 .cfg, .size > div { display: grid; gap: 10px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px 16px; }

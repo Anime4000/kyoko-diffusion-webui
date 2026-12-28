@@ -11,7 +11,8 @@ import contextlib
 
 import torch
 
-from kyoko.config import EngineSettings
+from kyoko.config import EngineSettings, ThresholdConfig
+from kyoko.engine.dynthres import combine
 from kyoko.engine.schedule import DiscreteSchedule
 from kyoko.prompt.parser import reconstruct_cond_batch, reconstruct_multicond_batch
 
@@ -69,10 +70,11 @@ class CFGDenoiser:
     total_steps: SamplerInfo.total_steps(steps).
     empty_prompt: crossattn of "", only needed for settings.pad_cond_uncond.
     blend: for inpainting, puts the original latent into the denoised one where it must not change.
+    threshold: dynamic thresholding in place of plain guidance.
     """
 
     def __init__(self, model, cond, uncond, cfg_scale: float, settings: EngineSettings, total_steps: int,
-                 empty_prompt: torch.Tensor | None = None, blend=None):
+                 empty_prompt: torch.Tensor | None = None, blend=None, threshold: ThresholdConfig | None = None):
         self.model = model
         self.cond = cond
         self.uncond = uncond
@@ -81,6 +83,7 @@ class CFGDenoiser:
         self.total_steps = total_steps
         self.empty_prompt = empty_prompt
         self.blend = blend
+        self.threshold = threshold
         self.step = 0
         self.last_cond = None  # denoised without guidance: A1111 shows it as the preview and returns it on interrupt
         self.infotext: dict[str, object] = {}
@@ -162,10 +165,14 @@ class CFGDenoiser:
             out_uncond = out[count:]
             scale = self.cfg_scale
 
-        denoised = torch.clone(out_uncond)
-        for i, conds in enumerate(conds_list):
-            for index, weight in conds:
-                denoised[i] += (out[index] - out_uncond[i]) * (weight * scale)
+        if self.threshold:
+            weights = torch.tensor([[weight for _, weight in conds] for conds in conds_list], device=x.device)
+            denoised = combine(self.threshold, out[:count], out_uncond, scale, weights, self.step, self.total_steps)
+        else:
+            denoised = torch.clone(out_uncond)
+            for i, conds in enumerate(conds_list):
+                for index, weight in conds:
+                    denoised[i] += (out[index] - out_uncond[i]) * (weight * scale)
 
         if self.blend:
             denoised = self.blend(denoised)
