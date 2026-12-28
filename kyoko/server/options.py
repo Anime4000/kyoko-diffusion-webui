@@ -28,7 +28,29 @@ OTHER = {
     "live_previews_enable": True,
     "show_progress_every_n_steps": 10,
 }
-DEFAULTS = {**OTHER, **ENGINE}
+TAGS = {  # of a1111-sd-webui-tagcomplete
+    "tac_active": True,
+    "tac_activeIn.negativePrompts": True,
+    "tac_maxResults": 5,
+    "tac_showAllResults": False,
+    "tac_alias.searchByAlias": True,
+    "tac_useLoras": True,
+    "tac_useEmbeddings": True,
+    "tac_useWildcards": True,
+    "tac_sortWildcardResults": True,
+    "tac_replaceUnderscores": True,
+    "tac_undersocreReplacementExclusionList":
+        "0_0,(o)_(o),+_+,+_-,._.,<o>_<o>,<|>_<|>,=_=,>_<,3_3,6_9,>_o,@_@,^_^,o_o,u_u,x_x,|_|,||_||",
+    "tac_escapeParentheses": True,
+    "tac_appendComma": True,
+    "tac_appendSpace": True,
+    "tac_alwaysSpaceAtEnd": True,
+    "tac_frequencySort": True,
+    "tac_frequencyMinCount": 3,
+    "tac_frequencyMaxAge": 30,
+    "tac_frequencyRecommendCap": 10,
+}
+DEFAULTS = {**OTHER, **TAGS, **ENGINE}
 
 # A1111 options that can change an image. Ignored here, so the user is told.
 UNSUPPORTED = {

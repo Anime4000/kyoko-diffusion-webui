@@ -20,7 +20,7 @@ import torch
 import uvicorn
 from PIL import Image, ImageColor
 
-from conftest import A1111
+from conftest import A1111, REFS
 from kyoko.config import EngineSettings, GenerationConfig
 from kyoko.engine import infotext, schedule
 from kyoko.engine.lora import LoraLibrary
@@ -67,7 +67,9 @@ def test_answer_fields(ref):
 
 
 def test_option_defaults(ref):
-    defaults = ref.option_defaults()
+    if not (REFS / "a1111-sd-webui-tagcomplete").exists():
+        pytest.skip("Run: python scripts/fetch_refs.py")
+    defaults = {**ref.option_defaults(), **ref.option_defaults(REFS / "a1111-sd-webui-tagcomplete/scripts/tag_autocomplete_helper.py")}
     for name, value in {**options.DEFAULTS, "randn_source": "GPU"}.items():  # CPU here, on purpose
         assert defaults[name] == value, name
     for name, allowed in options.UNSUPPORTED.items():

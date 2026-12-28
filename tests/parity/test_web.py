@@ -53,18 +53,33 @@ CARDS = [
 NEGATIVE_CARDS = [("bad", "(ugly:1)"), ("bad (ugly:1)", "(ugly:1)"), ("bad (ugly:1), x", "(ugly:1)"), ("(a:1.2)", "(ugly:1)")]
 
 
-@pytest.fixture(scope="module")
-def script_results(_a1111, tmp_path_factory):
+def run_page(folder, body):
+    """Opens a page that calls finish(result) and returns the result."""
     browser = find_browser()
     if browser is None:
         pytest.skip("Edge or Chrome not found")
-    folder = tmp_path_factory.mktemp("browser")
+    (folder / "page.html").write_text(f"""<!DOCTYPE html><meta charset="utf-8"><pre></pre><script>
+const say = text => {{ document.querySelector("pre").textContent += text; }};
+const finish = result => say("RESULT" + JSON.stringify(result) + "END");
+addEventListener("error", event => say(event.message + " " + event.filename + ":" + event.lineno));
+addEventListener("unhandledrejection", event => say(event.reason.stack));
+</script>{body}""", encoding="utf-8")
+    command = [browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={folder / 'profile'}", "--dump-dom",
+               (folder / "page.html").as_uri()]
+    page = subprocess.run(command, capture_output=True, timeout=90).stdout.decode("utf-8")
+    found = re.search(r"<pre>RESULT(.*)END</pre>", page, re.S)
+    assert found, "The scripts did not finish: " + page[page.find("<pre>"):][:2000]
+    return json.loads(html.unescape(found[1]))
+
+
+@pytest.fixture(scope="module")
+def script_results(_a1111, tmp_path_factory):
     edit, cards = ((A1111 / "javascript" / name).read_text(encoding="utf-8") for name in ("edit-attention.js", "extraNetworks.js"))
     edit = edit[:edit.index("addEventListener(")]
     cards = cards[cards.index("var re_extranet ="):cards.index("function cardClicked(")]
     mine = (STATIC / "prompt.js").read_text(encoding="utf-8").replace("export function", "function")
     data = json.dumps({"edits": EDITS, "cards": CARDS, "negative": NEGATIVE_CARDS})
-    (folder / "page.html").write_text(f"""<!DOCTYPE html><meta charset="utf-8"><div class="prompt"><textarea></textarea></div><pre></pre><script>
+    return run_page(tmp_path_factory.mktemp("browser"), f"""<div class="prompt"><textarea></textarea></div><script>
 const theirs = (() => {{
     const opts = {{extra_networks_add_text_separator: " ", keyedit_precision_attention: 0.1, keyedit_precision_extra: 0.05,
         keyedit_delimiters: ".,\\\\/!?%^*;:{{}}=`~() ", keyedit_delimiters_whitespace: ["Tab", "Carriage Return", "Line Feed"]}};
@@ -93,14 +108,8 @@ for (const [list, negative] of [[data.cards, false], [data.negative, true]]) for
     theirs.updatePromptArea(card, area, negative);
     out.push([prompt + " + " + card, area.value, mine.toggleNetwork(prompt, card, negative)]);
 }}
-document.querySelector("pre").textContent = "RESULT" + JSON.stringify(out) + "END";
-</script>""", encoding="utf-8")
-    command = [browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={folder / 'profile'}", "--dump-dom",
-               (folder / "page.html").as_uri()]
-    page = subprocess.run(command, capture_output=True, timeout=60).stdout.decode("utf-8")
-    found = re.search(r"<pre>RESULT(.*)END</pre>", page, re.S)
-    assert found, "The scripts did not finish"
-    return json.loads(html.unescape(found[1]))
+finish(out);
+</script>""")
 
 
 def test_scripts(script_results):
@@ -187,7 +196,7 @@ def test_addresses(server, tmp_path):  # noqa: F811
     root = server.address
     with urllib.request.urlopen(root + "/") as page:
         assert b"<title>Kyoko Diffusion</title>" in page.read() and page.headers["Cache-Control"] == "no-cache"
-    for name, kind in {"app.js": "javascript", "prompt.js": "javascript", "settings.js": "javascript", "style.css": "text/css"}.items():
+    for name, kind in {"app.js": "javascript", "prompt.js": "javascript", "settings.js": "javascript", "suggest.js": "javascript", "tags/danbooru.csv": "", "style.css": "text/css"}.items():
         with urllib.request.urlopen(f"{root}/{name}") as file:
             assert kind in file.headers["Content-Type"], name
 
@@ -210,5 +219,5 @@ def test_settings_page_options():
     """Every option on the page exists, and its default is accepted."""
     from kyoko.server.options import DEFAULTS
     source = (STATIC / "settings.js").read_text(encoding="utf-8")
-    names = re.findall(r'^        \["(\w+)", "', source, re.M)
+    names = re.findall(r'^        \["([\w.]+)", "', source, re.M)
     assert len(names) > 20 and set(names) <= set(DEFAULTS)

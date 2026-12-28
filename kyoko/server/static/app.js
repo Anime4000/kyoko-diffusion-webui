@@ -1,5 +1,6 @@
 import {editAttention, hasNetwork, toggleNetwork} from "./prompt.js";
 import {buildSettings, readSettings, showSettings} from "./settings.js";
+import {attachSuggestions, loadSuggestLists, loadTags, setSuggestOptions} from "./suggest.js";
 
 const $ = id => document.getElementById(id);
 const STORED = "kyoko.txt2img";
@@ -383,6 +384,7 @@ function connect() {
         }
     });
     for (const id of ["prompt", "negative_prompt"]) {
+        attachSuggestions($(id), id != "prompt");
         $(id).addEventListener("keydown", event => {
             if (!(event.ctrlKey || event.metaKey) || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
             event.preventDefault();
@@ -435,7 +437,7 @@ function connect() {
     }));
     $("refresh_loras").addEventListener("click", attempt(async () => {
         await api("sdapi/v1/refresh-loras", {});
-        await loadCards();
+        await Promise.all([loadCards(), loadSuggestLists()]);
     }));
     for (const id of ["lora_search", "lora_folder", "lora_sort"]) $(id).addEventListener("input", showCards);
     $("lora_direction").addEventListener("click", () => {
@@ -452,6 +454,7 @@ function connect() {
         if (!values) return;
         try {
             await api("sdapi/v1/options", values);
+            setSuggestOptions(await api("sdapi/v1/options"));
             $("settings_message").textContent = "Settings saved.";
             $("settings_message").className = "";
         } catch (error) {
@@ -469,7 +472,7 @@ async function start() {
     $("scheduler").replaceChildren(...schedulers.map(x => new Option(x.label)));
     restore();
     countTokens();
-    await Promise.all([loadCheckpoints(), loadCards()]);
+    await Promise.all([loadCheckpoints(), loadCards(), loadSuggestLists(), loadTags(), api("sdapi/v1/options").then(setSuggestOptions)]);
 
     // the page was reloaded during a run
     if ((await api("sdapi/v1/progress?skip_current_image=true")).state.job_count && !busy) {

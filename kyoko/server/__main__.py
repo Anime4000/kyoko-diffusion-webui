@@ -14,6 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ckpt", type=Path, help="load this checkpoint first")
     p.add_argument("--lora-dir", type=Path)
     p.add_argument("--embeddings-dir", type=Path)
+    p.add_argument("--wildcards-dir", type=Path, help="text files that the tag completion suggests after __")
     p.add_argument("--out", type=Path, default=Path("outputs"), help="saved images, hashes.json and config.json")
     p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 opens the server to the network. There is no password.")
     p.add_argument("--port", type=int, default=7860)
@@ -43,7 +44,7 @@ def main(argv=None) -> int:
         if args.ckpt:
             options.data["sd_model_checkpoint"] = checkpoints.add(args.ckpt).name
         service = Service(checkpoints, LoraLibrary(args.lora_dir) if args.lora_dir else None, options, args.out,
-                          args.embeddings_dir, args.device)
+                          args.embeddings_dir, args.device, args.wildcards_dir)
         service.load_selected()
     except (CheckpointError, RequestError, OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

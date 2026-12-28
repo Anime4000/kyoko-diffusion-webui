@@ -1,7 +1,8 @@
 """The web page, and what it needs besides the A1111 API: LoRA cards and the token counter.
 
 Ported from AUTOMATIC1111/stable-diffusion-webui modules/ui_extra_networks.py, extra_networks.py, ui.py,
-sd_hijack.py, extensions-builtin/Lora/ui_extra_networks_lora.py, network.py (AGPL-3.0).
+sd_hijack.py, extensions-builtin/Lora/ui_extra_networks_lora.py, network.py (AGPL-3.0),
+and DominikDoom/a1111-sd-webui-tagcomplete scripts/tag_autocomplete_helper.py (MIT).
 """
 
 from __future__ import annotations
@@ -9,10 +10,11 @@ from __future__ import annotations
 import json
 import logging
 import math
+import urllib.parse
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -88,6 +90,28 @@ def lora_card(library: LoraLibrary, file: LoraFile) -> dict:
     }
 
 
+# --- lists for the tag completion -------------------------------------------------------------------
+
+def find_wildcards(folder: Path | None) -> dict[str, Path]:
+    """{"hair/colors": path} for every text file."""
+    files = sorted(Path(folder).rglob("*.txt")) if folder else []
+    return {path.relative_to(folder).with_suffix("").as_posix(): path for path in files if path.name != "put wildcards here.txt"}
+
+
+def completions(service: Service) -> dict:
+    loras = []
+    for file in list(service.loras.files.values()) if service.loras else []:
+        card = lora_card(service.loras, file)
+        if card["version"] in ("SDXL", "Unknown"):
+            query = urllib.parse.urlencode({"name": file.name, "t": card["preview"]})
+            loras.append([file.path.relative_to(service.loras.folder).as_posix(), file.path.stem.lower(),
+                          user_metadata(file).get("preferred weight") or 0, f"kyoko/loras/preview?{query}" if card["preview"] else None])
+    embeddings = [e for e in list(service.pipeline.embeddings.by_name.values())  # not those inside a LoRA file
+                  if e.path and e.path.is_relative_to(service.embeddings)] if service.pipeline and service.embeddings else []
+    return {"loras": loras, "embeddings": [[e.path.name, e.path.stem.lower()] for e in embeddings],
+            "wildcards": [[name, f"{name}.txt".lower()] for name in find_wildcards(service.wildcards)]}
+
+
 # --- token counter --------------------------------------------------------------------------------
 
 def count_tokens(text: str, steps: int, tokenizer, settings: EngineSettings, find_embedding, positive=True) -> tuple[int, int]:
@@ -135,6 +159,17 @@ def add_web(app: FastAPI, service: Service):
         if path is None:
             raise RequestError(404, "No preview")
         return FileResponse(path)
+
+    @app.get("/kyoko/completions")
+    def completion_lists():
+        return completions(service)
+
+    @app.get("/kyoko/wildcards")
+    def wildcard(name: str):
+        path = find_wildcards(service.wildcards).get(name)
+        if path is None:
+            raise RequestError(404, "No such wildcard")
+        return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
 
     @app.post("/kyoko/token-count")
     def token_count(request: CountRequest):

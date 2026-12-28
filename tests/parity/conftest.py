@@ -65,17 +65,17 @@ class A1111Ref:
         exec(compile(ast.Module([node], []), file, "exec", flags), scope)
         return scope[name]
 
-    def option_defaults(self):
-        """{name: default} read from shared_options.py."""
-        tree = ast.parse((A1111 / "modules/shared_options.py").read_text(encoding="utf-8"))
+    def option_defaults(self, path=A1111 / "modules/shared_options.py"):
+        """{name: default} read from the source."""
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         found = {}
         for node in ast.walk(tree):
             if not isinstance(node, ast.Dict):
                 continue
             for key, value in zip(node.keys, node.values):
-                while isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+                while isinstance(value, ast.Call) and getattr(value.func, "attr", "OptionInfo") != "OptionInfo":
                     value = value.func.value  # OptionInfo(...).info(...)
-                if isinstance(key, ast.Constant) and isinstance(value, ast.Call) and value.args and getattr(value.func, "id", "") == "OptionInfo":
+                if isinstance(key, ast.Constant) and isinstance(value, ast.Call) and value.args and "OptionInfo" in (getattr(value.func, "id", ""), getattr(value.func, "attr", "")):
                     try:
                         found[key.value] = ast.literal_eval(value.args[0])
                     except ValueError:

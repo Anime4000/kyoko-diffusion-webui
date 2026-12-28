@@ -12,8 +12,8 @@ Status: early development. txt2img works in the web UI, over an A1111-style HTTP
 | UNet, VAE, text encoders, samplers, LoRA | Done, each part matches A1111 |
 | Whole images compared with a running A1111 | Planned |
 | HTTP API: txt2img, progress, interrupt, options, lists, PNG info | Done |
-| Web UI: txt2img, LoRA cards, settings | Done |
-| Tag complete, PNG Info page, Hires fix, img2img | Planned |
+| Web UI: txt2img, LoRA cards, tag complete, settings | Done |
+| PNG Info page, Hires fix, img2img | Planned |
 
 ## Use
 
@@ -35,6 +35,13 @@ Options, hashes and saved images are in `outputs/`.
 
 LoRA cards show `name.png` or `name.preview.png` next to the file, and read `name.json` from A1111's card editor.
 LoRAs that say they are for another model are hidden.
+
+### Tag complete
+
+Type in a prompt field to get Danbooru tags and aliases. `<` lists LoRAs and embeddings, `__` lists the text files of `--wildcards-dir`,
+`*` searches inside words. Tab takes the first suggestion, the arrow keys and Enter another one, Escape closes the list.
+
+A wildcard is completed, not replaced: `__name__` left in the prompt is sent to the model as text. YAML wildcards are not read.
 
 Differences from A1111:
 

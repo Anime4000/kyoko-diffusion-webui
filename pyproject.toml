@@ -13,7 +13,7 @@ build-backend = "setuptools.build_meta"
 include = ["kyoko*"]
 
 [tool.setuptools.package-data]
-"kyoko.server" = ["static/*"]
+"kyoko.server" = ["static/*", "static/tags/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "kyoko.__version__" }

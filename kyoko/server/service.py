@@ -112,12 +112,13 @@ def make_settings(request: Txt2ImgRequest, options: Options):
 
 class Service:
     def __init__(self, checkpoints: CheckpointList, loras: LoraLibrary | None, options: Options, out: str | Path,
-                 embeddings: str | Path | None = None, device="cuda"):
+                 embeddings: str | Path | None = None, device="cuda", wildcards: str | Path | None = None):
         self.checkpoints = checkpoints
         self.loras = loras
         self.options = options
         self.out = Path(out)
         self.embeddings = embeddings
+        self.wildcards = Path(wildcards) if wildcards else None  # for the tag completion
         self.device = device
         self.state = State()
         self.lock = threading.Lock()  # for the pipeline
