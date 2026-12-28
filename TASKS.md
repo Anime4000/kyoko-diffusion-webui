@@ -23,7 +23,7 @@ Work top to bottom. A task is done when its check passes.
   Check: against `sd_hijack_clip.py` and `sd_models_xl.py` with random weights. Cover long prompts, emphasis and empty negative.
 - [x] **1.4 Checkpoint loader.** `kyoko/engine/checkpoint.py`: safetensors only, detects `v_pred`, `ztsnr` and non-SDXL files.
   Check: a real checkpoint loads with no missing or unexpected UNet, VAE or text encoder keys. Any ignored key is listed.
-- [ ] **1.5 Denoiser and CFG.** `kyoko/engine/denoiser.py`: eps and v wrappers, AND, prompt schedules, unequal lengths, `s_min_uncond`, `skip_early_cond`.
+- [x] **1.5 Denoiser and CFG.** `kyoko/engine/denoiser.py`: eps and v wrappers, AND, prompt schedules, unequal lengths, `s_min_uncond`, `skip_early_cond`.
   Check: against `sd_samplers_cfg_denoiser.py` with a fake UNet.
 - [ ] **1.6 Samplers.** `kyoko/engine/samplers.py`: Euler, Euler a, DPM++ 2M first, then the rest of `SAMPLERS`.
   Check: against k-diffusion with a fake denoiser and the same noise, every sampler, 20 steps.

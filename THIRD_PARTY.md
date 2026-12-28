@@ -2,8 +2,8 @@
 
 | Source | License | Used in |
 |---|---|---|
-| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py`, `kyoko/engine/attention.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py`, `kyoko/engine/checkpoint.py` |
-| [crowsonkb/k-diffusion](https://github.com/crowsonkb/k-diffusion) | MIT | `kyoko/engine/schedule.py` |
+| [AUTOMATIC1111/stable-diffusion-webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) | AGPL-3.0 | `kyoko/prompt/`, `kyoko/engine/rng.py`, `kyoko/engine/rng_philox.py`, `kyoko/engine/schedule.py`, `kyoko/engine/attention.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py`, `kyoko/engine/checkpoint.py`, `kyoko/engine/denoiser.py` |
+| [crowsonkb/k-diffusion](https://github.com/crowsonkb/k-diffusion) | MIT | `kyoko/engine/schedule.py`, `kyoko/engine/denoiser.py` |
 | [Stability-AI/generative-models](https://github.com/Stability-AI/generative-models) | MIT | `kyoko/engine/schedule.py`, `kyoko/engine/unet.py`, `kyoko/engine/vae.py`, `kyoko/engine/text.py` |
 | [huggingface/transformers](https://github.com/huggingface/transformers) | Apache-2.0 | `kyoko/engine/text.py` |
 | [mlfoundations/open_clip](https://github.com/mlfoundations/open_clip) | MIT | `kyoko/engine/text.py` |
