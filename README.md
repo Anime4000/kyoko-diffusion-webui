@@ -24,6 +24,11 @@ Status: early development. txt2img and img2img work in the web UI, over an A1111
 On Windows, start `webui-run.cmd`. It needs Python 3.11 and an NVIDIA card. The first start makes `.venv` and downloads the packages, about 3 GB.
 Later starts only check them, load the checkpoint and open the page in the browser. Arguments are passed on, for example `webui-run.cmd --port 7870`.
 
+On Linux, start `./webui-run.sh`. It does the same, for example `./webui-run.sh --port 7870`. It needs a 64-bit x86 distribution with glibc 2.28 or newer,
+such as Ubuntu 20.04, Linux Mint 20, Debian 10, Fedora or Arch, and the NVIDIA driver, on Ubuntu `sudo ubuntu-drivers install`.
+Root is not needed. If there is no Python 3.11 with `venv`, which is normal on Ubuntu, a portable one is downloaded to `.python`.
+Without an NVIDIA card, Torch for the CPU is installed. This works, but is very slow and needs about 14 GB of free memory. `--device cpu` selects it on any computer.
+
 Checkpoints are read from `models\Stable-diffusion`, or from `..\stable-diffusion-webui\models` if that folder does not exist here. `Lora`, `ESRGAN` and
 `RealESRGAN` are next to `Stable-diffusion`, as in A1111. For other folders, make a file `webui-user.cmd`:
 
@@ -33,7 +38,17 @@ set "PYTHON=D:\path\to\python.exe"
 set "SERVER_ARGS=--port 7870"
 ```
 
+On Linux, `webui-user.sh`:
+
+```
+MODELS="/path/to/models"
+PYTHON="/path/to/python3.11"
+SERVER_ARGS="--port 7870"
+```
+
 ### Command line
+
+On Linux, write `.venv/bin/python` instead of `.venv\Scripts\python` here and below.
 
 ```
 .venv\Scripts\python -m kyoko.cli --ckpt model.safetensors --prompt "a lighthouse at sunset" --lora-dir path\to\Lora
@@ -102,7 +117,7 @@ Type in a prompt field to get Danbooru tags and aliases. `<` lists LoRAs and emb
 
 ### Wildcards
 
-`__name__` in a prompt becomes a random line of `name.txt` in `--wildcards-dir`. `webui-run.cmd` uses the folder `wildcards`. `__hair/colors__` reads
+`__name__` in a prompt becomes a random line of `name.txt` in `--wildcards-dir`. `webui-run.cmd` and `webui-run.sh` use the folder `wildcards`. `__hair/colors__` reads
 `hair\colors.txt`. Files are UTF-8, one entry per line. Changes in them count at once.
 
 The lines depend on the seed and are the same as with A1111's extension stable-diffusion-webui-wildcards. The image text holds the prompt that was used
@@ -133,6 +148,17 @@ py -3.11 -m venv .venv
 .venv\Scripts\python scripts\fetch_refs.py
 .venv\Scripts\python -m pytest
 ```
+
+On Linux:
+
+```
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python scripts/fetch_refs.py
+.venv/bin/python -m pytest
+```
+
+The `.venv` that `webui-run.sh` makes can be used too. Tests that need CUDA are skipped on a computer without a card.
 
 ## License
 

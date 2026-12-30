@@ -1,4 +1,4 @@
-"""Used by webui-run.cmd. Exit code 0: ready, 1: packages are missing, 2: a problem that installing does not solve."""
+"""Used by webui-run.cmd and webui-run.sh. The argument "cpu" allows a computer without NVIDIA card. Exit code 0: ready, 1: packages are missing, 2: a problem that installing does not solve."""
 
 import re
 import sys
@@ -21,7 +21,7 @@ def find_problems(text: str, installed=version) -> list[str]:
     return problems
 
 
-def main() -> int:
+def main(device: str = "cuda") -> int:
     if sys.version_info[:2] != (3, 11):
         print(f"Error: .venv has Python {sys.version.split()[0]}, needed is 3.11. Delete the folder .venv and start again.")
         return 2
@@ -33,6 +33,9 @@ def main() -> int:
     except (ImportError, OSError) as error:
         print(f"Error: Torch does not start: {error}")
         return 2
+    if device == "cpu":
+        print(f"Python {sys.version.split()[0]}, Torch {torch.__version__}, on the CPU")
+        return 0
     if not torch.cuda.is_available():
         print(f"Error: Torch {torch.__version__} finds no NVIDIA graphics card. Update the driver, or delete the folder .venv if Torch is a CPU version.")
         return 2
@@ -42,4 +45,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:]))

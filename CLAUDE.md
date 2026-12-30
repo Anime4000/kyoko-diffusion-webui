@@ -27,6 +27,9 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
+On Linux: `python3.11 -m venv .venv`, then `.venv/bin/python` in place of `.venv\Scripts\python`.
+`webui-run.cmd` (Windows) and `webui-run.sh` (Linux) do the same. Change both.
+
 A1111 is found at `../a1111-ref`. Override with `KYOKO_A1111_REF`.
 On the CUDA machine every test must run. A skipped test there is a setup problem.
 
