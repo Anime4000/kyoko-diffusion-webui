@@ -1,4 +1,4 @@
-![shiratori ryuuko](example.png)
+![shiratori ryuuko](docs/example2.png)
 
 # kyoko-diffusion-webui
 
