@@ -10,5 +10,8 @@ venv/
 *.ckpt
 *.pt
 /webui-user.cmd
+/webui-user.sh
+/.python/
+/.python.new/
 /wildcards/
 /embeddings/

@@ -64,3 +64,5 @@ Work top to bottom. A task is done when its check passes.
 - [x] **6.1** Wildcards: `__name__` becomes a random line of a file, same lines as the extension.
 - [x] **6.2** Coloured type badges (SDXL, Unknown, SD1.5, ...) for LoRAs and checkpoints, read from the file.
 - [x] **6.3** Page style in the spirit of luci-theme-footstrap.
+- [x] **6.4** Linux: `webui-run.sh` installs and starts, with a portable Python 3.11 if needed. Without an NVIDIA card it uses the CPU.
+  Tested on Linux Mint 22.3 without a card. Not tested: an NVIDIA card on Linux, and a whole image.
